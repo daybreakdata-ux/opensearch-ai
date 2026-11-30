@@ -11,8 +11,12 @@ const supermemory = new Supermemory({
 
 // Supermemory v5 is namespace-first: one namespace per user. The user's
 // Google email is the namespace (replaces the old containerTags
-// [email, "opensearch"] scoping).
-const namespaceFor = (email: string) => email;
+// [email, "opensearch"] scoping). v5 namespaces must match
+// /^[a-zA-Z0-9_:-]+$/ — a raw email fails validation (@ and . are rejected,
+// which used to 400 every memory call), so any other character becomes "-".
+// Same email always maps to the same namespace.
+const namespaceFor = (email: string) =>
+	email.replace(/[^a-zA-Z0-9_:-]/g, "-");
 
 interface TavilyResult {
 	title: string;

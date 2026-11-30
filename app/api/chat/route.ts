@@ -8,6 +8,12 @@ import { Supermemory } from "supermemory";
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 const supermemoryApiKey = process.env.SUPERMEMORY_API_KEY;
 
+// Same sanitizer as namespaceFor in app/actions.ts — v5 namespaces must
+// match /^[a-zA-Z0-9_:-]+$/, so a raw email (with @ and .) is rejected.
+// Keep the two in sync: memories are stored under this namespace.
+const namespaceFor = (email: string) =>
+	email.replace(/[^a-zA-Z0-9_:-]/g, "-");
+
 export const POST = async (request: Request): Promise<Response> => {
 	const body = (await request.json()) as { data: BingResults; input: string };
 
@@ -41,14 +47,25 @@ export const POST = async (request: Request): Promise<Response> => {
 	// keeps the old behaviour (learned context only, no source chunks).
 	// Each result carries `memory` (learned fact) and/or `chunk` (source
 	// passage) as plain strings.
-	const memoriesResponse = await supermemory.search(user.user.email, {
-		query: "What do you know about " + body.input,
-		searchMode: "memories",
-	});
+	// Memories are a bonus, not a blocker: if Supermemory is down or the
+	// search fails, answer from the web results instead of failing the
+	// whole chat (an uncaught throw here used to wipe the results view).
+	let memories: string[] = [];
+	try {
+		const memoriesResponse = await supermemory.search(
+			namespaceFor(user.user.email),
+			{
+				query: "What do you know about " + body.input,
+				searchMode: "memories",
+			},
+		);
 
-	const memories = memoriesResponse.results.map(
-		(result) => result.memory ?? result.chunk ?? "No memory content",
-	);
+		memories = memoriesResponse.results.map(
+			(result) => result.memory ?? result.chunk ?? "No memory content",
+		);
+	} catch (e) {
+		console.error("Supermemory search failed, continuing without memories", e);
+	}
 
 	console.log(memories);
 
