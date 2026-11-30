@@ -1,12 +1,12 @@
 import { BingResults } from "@/app/types";
 import { auth } from "@/server/auth";
-import { createOpenAI } from "@ai-sdk/openai";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { CoreMessage, streamText } from "ai";
 import { Supermemory } from "supermemory";
 
 export const runtime = "edge";
 
-const openaiApiKey = process.env.OPENAI_API_KEY;
+const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 const supermemoryApiKey = process.env.SUPERMEMORY_API_KEY;
 
 export const POST = async (request: Request): Promise<Response> => {
@@ -18,9 +18,9 @@ export const POST = async (request: Request): Promise<Response> => {
 		return new Response("Invalid request", { status: 400 });
 	}
 
-	if (!openaiApiKey || !supermemoryApiKey) {
+	if (!googleApiKey || !supermemoryApiKey) {
 		console.error("Missing API keys:", {
-			openaiApiKey: !!openaiApiKey,
+			googleApiKey: !!googleApiKey,
 			supermemoryApiKey: !!supermemoryApiKey,
 		});
 		return new Response("Missing API keys", { status: 500 });
@@ -30,30 +30,30 @@ export const POST = async (request: Request): Promise<Response> => {
 		return new Response("User email is required", { status: 400 });
 	}
 
-	const openai = createOpenAI({
-		apiKey: openaiApiKey,
+	const google = createGoogleGenerativeAI({
+		apiKey: googleApiKey,
 	});
 
 	const supermemory = new Supermemory({
 		apiKey: supermemoryApiKey,
 	});
 
-	const memoriesResponse = await supermemory.search.execute({
-		q: "What do you know about " + body.input,
-		containerTags: [user.user.email, "opensearch"],
+	// v5 search: namespace-first, one options object. searchMode "memories"
+	// keeps the old behaviour (learned context only, no source chunks).
+	// Each result carries `memory` (learned fact) and/or `chunk` (source
+	// passage) as plain strings.
+	const memoriesResponse = await supermemory.search(user.user.email, {
+		query: "What do you know about " + body.input,
+		searchMode: "memories",
 	});
 
-	const memories = memoriesResponse.results.map((mem) => ({
-		memory:
-			mem.summary ??
-			mem.title ??
-			mem.chunks.map((chunk) => chunk.content).join("\n") ??
-			"No memory content",
-	}));
+	const memories = memoriesResponse.results.map(
+		(result) => result.memory ?? result.chunk ?? "No memory content",
+	);
 
 	console.log(memories);
 
-	const memString = memories.map((memory) => memory.memory).join("\n\n");
+	const memString = memories.join("\n\n");
 
 	console.log(memString);
 
@@ -74,7 +74,7 @@ export const POST = async (request: Request): Promise<Response> => {
 	];
 
 	const stream = await streamText({
-		model: openai("gpt-4o-mini"),
+		model: google("gemini-3.5-flash"),
 		messages: messages,
 	});
 

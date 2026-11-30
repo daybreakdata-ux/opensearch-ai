@@ -1,8 +1,10 @@
-## OpenSearch GPT
+## OpenSearch
 
 A personalised AI search engine that learns about you and your interests as you browse the web.
 
 It's like a perplexity / searchGPT clone, but for _you_.
+
+_by Daybreak Digital_
 
 <img width="1313" alt="image" src="https://github.com/user-attachments/assets/6dd38f8e-a849-425e-a0cf-610586743b92" />
 
@@ -15,7 +17,8 @@ It's like a perplexity / searchGPT clone, but for _you_.
 - [Tailwind CSS](https://tailwindcss.com/) - A utility-first CSS framework
 - [Shadcn UI](https://tailwindui.com/) - A set of completely unstyled, fully accessible UI components, designed to integrate beautifully with Tailwind CSS
 - [Cobe](https://github.com/shuding/cobe) - Globe animation
-- [GPT-4o-mini](https://openai.com)
-- [Cloudflare Pages](https://pages.cloudflare.com/) - A platform for building and deploying web applications
+- [Gemini 3.5 Flash](https://aistudio.google.com) (free tier) via the Vercel AI SDK Google provider
+- [Tavily](https://tavily.com) search (free tier) — replaced Brave Search, which now needs a card
+- [Vercel](https://vercel.com) — deploy target (Hobby, free)
 
-Built by [Supermemory.ai](https://supermemory.ai) team.
+Built by the [Supermemory.ai](https://supermemory.ai) team — forked and rebranded by Daybreak Digital.

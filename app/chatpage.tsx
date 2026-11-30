@@ -187,14 +187,12 @@ function ChatPage({ user }: { user: Session | null }) {
                 <div className="flex flex-col gap-4 justify-center">
                   <a
                     className="pointer-events-none flex items-center gap-2 lg:pointer-events-auto text-lg"
-                    href="https://supermemory.ai"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href="/"
                   >
                     <div className='-mt-1 pr-1'>
                       <Image
                         src={logo}
-                        alt="Supermemory Logo"
+                        alt="OpenSearch Logo"
                         className="invert dark:invert-0"
                         width={48}
                         height={48}
@@ -202,8 +200,8 @@ function ChatPage({ user }: { user: Session | null }) {
                       />
                     </div>
                     <div className='space-y-0.5 '>
-                      <h1 className='text-3xl font-light leading-none whitespace-nowrap'>Open Search</h1>
-                      <h1 className='text-sm ml-0.5 tracking-widest font-light font-sans leading-none text-muted-foreground'>by Supermemory</h1>
+                      <h1 className='text-3xl font-light leading-none whitespace-nowrap'>OpenSearch</h1>
+                      <h1 className='text-sm ml-0.5 tracking-widest font-light font-sans leading-none text-muted-foreground'>by Daybreak Digital</h1>
                     </div>
                   </a>
 
@@ -387,7 +385,7 @@ function ChatPage({ user }: { user: Session | null }) {
           ) : (
             <div className="flex flex-col gap-4 w-full items-center justify-center -mt-40">
               <Globe />
-              <div className="text-4xl md:text-6xl">Open Search GPT</div>
+              <div className="text-4xl md:text-6xl">OpenSearch</div>
 
               {user && user.user ? (
                 <form

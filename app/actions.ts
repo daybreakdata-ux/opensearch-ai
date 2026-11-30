@@ -9,6 +9,75 @@ const supermemory = new Supermemory({
 	apiKey: process.env.SUPERMEMORY_API_KEY,
 });
 
+// Supermemory v5 is namespace-first: one namespace per user. The user's
+// Google email is the namespace (replaces the old containerTags
+// [email, "opensearch"] scoping).
+const namespaceFor = (email: string) => email;
+
+interface TavilyResult {
+	title: string;
+	url: string;
+	content: string;
+	score?: number;
+	favicon?: string;
+}
+
+interface TavilyResponse {
+	results?: TavilyResult[];
+}
+
+// Map Tavily's result shape onto the app's existing BingResults shape so
+// the chat route and the WebReferences UI keep working unchanged.
+// Tavily even returns a favicon per result, which the UI uses.
+const toBingResults = (query: string, data: TavilyResponse): BingResults => {
+	const results = (data.results ?? []).map((result) => {
+		let hostname = "";
+		let scheme = "https";
+		try {
+			const url = new URL(result.url);
+			hostname = url.hostname;
+			scheme = url.protocol.replace(":", "");
+		} catch {
+			// leave hostname empty; the UI falls back gracefully
+		}
+		return {
+			title: result.title,
+			url: result.url,
+			description: result.content,
+			is_source_local: false,
+			is_source_both: false,
+			language: "en",
+			family_friendly: true,
+			type: "search",
+			subtype: "web",
+			profile: {
+				name: hostname,
+				url: result.url,
+				long_name: hostname,
+				img: "",
+			},
+			meta_url: {
+				scheme,
+				netloc: hostname,
+				hostname,
+				favicon: result.favicon ?? "",
+				path: "",
+			},
+		};
+	});
+
+	return {
+		query: { original: query } as BingResults["query"],
+		mixed: { type: "mixed", main: [], top: [], side: [] },
+		type: "search",
+		web: {
+			type: "web",
+			results,
+			family_friendly: true,
+		},
+	} as unknown as BingResults;
+};
+
 export const getSearchResultsFromMemory = async (
 	query: string,
 	user: Session | null,
@@ -18,56 +87,60 @@ export const getSearchResultsFromMemory = async (
 	try {
 		if (!user?.user?.email) throw new Error("User email is required");
 
-		await supermemory.memories.add({
+		// Save the query as a memory (v5: add a document to the user's
+		// namespace; extraction into memories happens asynchronously).
+		await supermemory.add(namespaceFor(user.user.email), {
 			content: query,
-			containerTags: [user.user.email, "opensearch"],
 		});
 	} catch (e) {
 		console.error("Error creating memory", e);
 	}
 
-	const response = await fetch(
-		"https://api.search.brave.com/res/v1/web/search?q=" +
-			encodeURIComponent(query),
-		{
+	try {
+		const response = await fetch("https://api.tavily.com/search", {
+			method: "POST",
 			headers: {
-				Accept: "application/json",
-				"X-Subscription-Token": process.env.SEARCH_API_KEY,
+				"Content-Type": "application/json",
 			},
-			next: {
-				revalidate: 60 * 60,
-			},
-		},
-	);
-	const data = (await response.json()) as BingResults;
+			body: JSON.stringify({
+				api_key: process.env.TAVILY_API_KEY,
+				query,
+				max_results: 10,
+				search_depth: "basic",
+			}),
+		});
 
-	return data;
+		if (!response.ok) {
+			console.error("Tavily search failed", response.status);
+			return null;
+		}
+
+		const data = (await response.json()) as TavilyResponse;
+		return toBingResults(query, data);
+	} catch (e) {
+		console.error("Error searching", e);
+		return null;
+	}
 };
 
 export const getMemories = async (user: Session | null) => {
 	if (!user?.user?.email) return null;
 
 	try {
-		const smResponse = await supermemory.memories.list({
-			containerTags: [user.user.email, "opensearch"],
-		});
-		const memories = await Promise.all(
-			smResponse.memories.map(async (memory) => {
-				const memoryFull = await supermemory.memories.get(memory.id);
-				return {
-					memory:
-            memoryFull.title ??
-						memoryFull.summary ??
-						memoryFull.content ??
-						"No memory content",
-					id: memory.id,
-				};
-			}),
+		// v5 list returns the formed memory text directly — no per-memory
+		// fetch round-trip needed any more.
+		const smResponse = await supermemory.list(
+			namespaceFor(user.user.email),
+			"memories",
+			{ limit: 100 },
 		);
 
-		console.log(memories);
-
-		return memories;
+		return smResponse.memories
+			.filter((memory) => memory.isLatest && !memory.isForgotten)
+			.map((memory) => ({
+				memory: memory.memory ?? "No memory content",
+				id: memory.id,
+			}));
 	} catch (e) {
 		console.error("Error getting memories", e);
 		return null;
@@ -80,7 +153,12 @@ export const deleteMemory = async (memoryId: string, user: Session | null) => {
 	console.log(memoryId);
 
 	try {
-		await supermemory.memories.delete(memoryId);
+		// v5 has no direct "delete memory" call. Forgetting removes the
+		// memory from recall (the v5-sanctioned equivalent of deleting it
+		// from the UI); the source document is left alone.
+		await supermemory.memories.forget(namespaceFor(user.user.email!), {
+			ids: [memoryId],
+		});
 	} catch (e) {
 		return null;
 	}
@@ -99,15 +177,15 @@ export const createCustomMemory = async (
 	try {
 		if (!user?.user?.email) throw new Error("User email is required");
 
-		const res = await supermemory.memories.add({
+		// v5 add returns { id, status } — the memory text itself is formed
+		// asynchronously, so return the submitted text for the optimistic
+		// UI update; the list refresh picks up the formed memory.
+		const res = await supermemory.add(namespaceFor(user.user.email), {
 			content: memoryText,
-			containerTags: [user.user.email, "opensearch"],
 		});
-		const memory = await supermemory.memories.get(res.id);
 		return {
-			id: memory.id,
-			memory:
-				memory.content ?? memory.summary ?? memory.title ?? "No memory content",
+			id: res.id,
+			memory: memoryText,
 		};
 	} catch (e) {
 		console.error("Error creating memory", e);
