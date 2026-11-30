@@ -59,7 +59,6 @@ export const DEFAULT_SETTINGS: AdminSettings = {
 	thinkingSteps: [
 		"Searching the web",
 		"Checking your saved memories",
-		"Reading the sources",
 		"Writing the answer",
 	],
 };

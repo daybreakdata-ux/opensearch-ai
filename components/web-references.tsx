@@ -33,7 +33,7 @@ export default function WebReferences({
 							.map((item: any, index: number) => (
 								<div
 									key={item.url ?? `result-${index}`}
-									className="bg-white border border-neutral-400 backdrop-blur-md rounded-xl bg-opacity-30 dark:bg-neutral-800 dark:bg-opacity-70 dark:border-neutral-600 w-96 flex flex-col gap-4 p-2"
+									className="bg-white border border-neutral-400 backdrop-blur-md rounded-xl bg-opacity-30 dark:bg-neutral-800 dark:bg-opacity-70 dark:border-neutral-600 w-96 max-md:w-72 flex flex-col gap-4 p-2"
 								>
 									<a
 										href={item.url}
@@ -66,7 +66,7 @@ export default function WebReferences({
 							))}
 
 						{searchResults.web.results.length > 6 && (
-							<CredenzaTrigger className="bg-white backdrop-blur-md rounded-xl bg-opacity-50 dark:bg-neutral-800 dark:bg-opacity-70 w-96 flex flex-col gap-4 p-4 h-32 cursor-pointer">
+							<CredenzaTrigger className="bg-white backdrop-blur-md rounded-xl bg-opacity-50 dark:bg-neutral-800 dark:bg-opacity-70 w-96 max-md:w-72 flex flex-col gap-4 p-4 h-32 cursor-pointer">
 								<div className="flex flex-col gap-4 p-4">
 									<h2 className="font-semibold">
 										{searchResults.web.results.length - 6} more results

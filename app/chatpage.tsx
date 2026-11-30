@@ -27,19 +27,18 @@ import { useSearchParams } from "next/navigation";
 import WebReferences from "@/components/web-references";
 import { getSearchResultsFromMemory } from './actions';
 
-// Replaces the old "Generating..." line: cycles through the real steps of a
-// search so it reads like thinking, not a spinner. The steps are editable
-// in the admin center (/admin); this fetches them once and falls back to
-// the built-in list if that fails.
+// Replaces the old "Generating..." line. Each step shows ONCE, for the
+// real stage it names — never on a loop (Justin's request 2026-11-30):
+// 0 = searching the web, 1 = checking saved memories, 2 = writing the
+// answer. The steps are editable in the admin center (/admin); this
+// fetches them once and falls back to the built-in list if that fails.
 const DEFAULT_THINKING_STEPS = [
   "Searching the web",
   "Checking your saved memories",
-  "Reading the sources",
   "Writing the answer",
 ];
 
-function ThinkingSteps() {
-  const [step, setStep] = useState(0);
+function ThinkingSteps({ stage = 0 }: { stage?: number }) {
   const [steps, setSteps] = useState<string[]>(DEFAULT_THINKING_STEPS);
   useEffect(() => {
     fetch("/api/admin/public-settings")
@@ -53,13 +52,9 @@ function ThinkingSteps() {
       })
       .catch(() => {});
   }, []);
-  useEffect(() => {
-    const id = setInterval(
-      () => setStep((s) => (s + 1) % steps.length),
-      1600,
-    );
-    return () => clearInterval(id);
-  }, [steps]);
+  const label =
+    steps[Math.min(Math.max(stage, 0), steps.length - 1)] ??
+    DEFAULT_THINKING_STEPS[0];
   return (
     <div className="flex items-center gap-3 text-lg text-muted-foreground">
       <span className="flex gap-1.5">
@@ -67,7 +62,7 @@ function ThinkingSteps() {
         <span className="w-2 h-2 rounded-full bg-current animate-bounce [animation-delay:150ms]" />
         <span className="w-2 h-2 rounded-full bg-current animate-bounce [animation-delay:300ms]" />
       </span>
-      <span>{steps[step % steps.length]}…</span>
+      <span>{label}…</span>
     </div>
   );
 }
@@ -276,11 +271,13 @@ function ChatPage({ user }: { user: Session | null }) {
   );
 
   return (
-    <div className="relative h-screen overflow-x-clip">
+    <div className="relative h-[100dvh] overflow-x-clip">
       <div className="absolute flex max-h-screen h-full overflow-hidden items-center justify-center w-full -z-10 blur-xl">
-        <Blobs dark={isDark} />
+        {/* Once the answer loads, the blobs glide to the screen edges and
+            stay there as a glow, leaving a clear middle to read against. */}
+        <Blobs dark={isDark} settled={!!searchResultsData} />
       </div>
-      <main className="min-h-screen flex flex-col items-center p-8  md:pt-16 md:px-16">
+      <main className="min-h-screen flex flex-col items-center p-8 md:pt-16 md:px-16 max-md:min-h-0 max-md:h-full max-md:overflow-hidden max-md:px-4 max-md:pt-3 max-md:pb-0">
         <div className="sticky top-2 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex py-2">
           <div className="flex gap-4 w-full flex-row items-center justify-between">
             {
@@ -495,9 +492,13 @@ function ChatPage({ user }: { user: Session | null }) {
         {/* Results start at the top (the old justify-center left a large
             empty space above them on tall screens); the home view stays
             centered. */}
-        <div className={`h-full flex-grow flex flex-col items-center w-full ${searchResultsData ? 'justify-start' : 'justify-center'}`}>
+        {/* On mobile the results view is an app shell: the answer scrolls
+            and the sources stay pinned to the bottom. Desktop keeps the
+            normal page scroll with sources below the answer. */}
+        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${searchResultsData ? 'justify-start' : 'justify-center'}`}>
           {searchResultsData ? (
-            <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2">
+            <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
+              <div className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1">
               {messages.length === 0 ? (
                 <div className="flex gap-4 font-bold text-2xl">
                   <span>{searchResultsData.query?.original}</span>
@@ -534,7 +535,13 @@ function ChatPage({ user }: { user: Session | null }) {
 
               {messages.length > 0 && messages[messages.length - 1].role === 'user' && isChatLoading && (
                 <div className="w-full max-w-3xl">
-                  <ThinkingSteps />
+                  <ThinkingSteps stage={1} />
+                </div>
+              )}
+
+              {messages.length > 0 && messages[messages.length - 1].role === 'assistant' && isChatLoading && (
+                <div className="w-full max-w-3xl">
+                  <ThinkingSteps stage={2} />
                 </div>
               )}
 
@@ -545,10 +552,12 @@ function ChatPage({ user }: { user: Session | null }) {
                 </div>
               )}
 
-              {/* Sources sit below the answer, with a label — they used to
-                  render above it, and a failed chat once wiped the whole
-                  page blank because they lived inside the messages. */}
-              <div className="w-full max-w-3xl">
+              </div>
+              {/* Sources: pinned to the bottom on mobile (the answer scrolls
+                  above them); below the answer on desktop. A failed chat
+                  once wiped the whole page blank because they lived inside
+                  the messages — they stay outside them. */}
+              <div className="w-full max-w-3xl max-md:shrink-0 max-md:pb-4">
                 <p className="text-sm font-semibold text-muted-foreground mb-2">Sources</p>
                 <WebReferences searchResults={searchResultsData} />
               </div>
@@ -630,7 +639,7 @@ function ChatPage({ user }: { user: Session | null }) {
               )}
               {isSearching && (
                 <div className="w-full max-w-xl flex justify-start px-1">
-                  <ThinkingSteps />
+                  <ThinkingSteps stage={0} />
                 </div>
               )}
             </div>

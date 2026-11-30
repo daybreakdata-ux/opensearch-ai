@@ -451,8 +451,9 @@ export default function AdminPage() {
 					saving={saving === "Thinking steps"}
 				>
 					<p className="text-sm text-muted-foreground">
-						The steps the thinking animation cycles through while a search
-						is running (one per line).
+						The three stages shown while a search runs, in order:
+						searching the web, checking memories, writing the answer.
+						Each shows once, as that stage runs (one per line).
 					</p>
 					<textarea
 						value={s.thinkingSteps.join("\n")}

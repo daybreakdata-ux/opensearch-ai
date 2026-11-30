@@ -28,20 +28,46 @@ const Blob: React.FC<{
   animationName: string;
   duration: string;
   initialPosition: string;
-}> = ({ color, className, animationName, duration, initialPosition }) => {
+  settled?: boolean;
+  edgePosition?: string;
+}> = ({ color, className, animationName, duration, initialPosition, settled, edgePosition }) => {
   return (
     <div
       className={`blob ${className}`}
-      style={{
-        backgroundColor: color,
-        animation: `${animationName} ${duration} infinite ease-in-out`,
-        transform: `translate(${initialPosition})`,
-      }}
+      style={
+        settled
+          ? {
+              backgroundColor: color,
+              animation: "none",
+              transition: "transform 1.5s ease-in-out",
+              transform: `translate(${edgePosition})`,
+            }
+          : {
+              backgroundColor: color,
+              animation: `${animationName} ${duration} infinite ease-in-out`,
+              transform: `translate(${initialPosition})`,
+            }
+      }
     ></div>
   );
 };
 
-const Blobs: React.FC<{ dark?: boolean }> = ({ dark = false }) => {
+// Where each blob rests when settled: around the perimeter, half off-screen,
+// so they read as a glow around the edge with a clear middle.
+const EDGE_POSITIONS = [
+  "50vw, -25vh", // top
+  "90vw, 20vh", // right, upper
+  "85vw, 90vh", // right, lower
+  "50vw, 100vh", // bottom
+  "5vw, 85vh", // left, lower
+  "-10vw, 40vh", // left
+  "20vw, -20vh", // top, left
+];
+
+const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
+  dark = false,
+  settled = false,
+}) => {
   useEffect(() => {
     const style = document.createElement('style');
     style.innerHTML = `
@@ -87,6 +113,8 @@ const Blobs: React.FC<{ dark?: boolean }> = ({ dark = false }) => {
           animationName={`animateBlob${(i % 5) + 1}`}
           duration={`${12 + i * 3}s`}
           initialPosition={randomPosition()}
+          settled={settled}
+          edgePosition={EDGE_POSITIONS[i % EDGE_POSITIONS.length]}
         />
       ))}
     </div>
