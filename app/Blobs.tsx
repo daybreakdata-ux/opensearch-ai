@@ -23,15 +23,17 @@ const generateRandomKeyframes = (name: string) => {
 };
 
 const Blob: React.FC<{
+  color: string;
   className: string;
   animationName: string;
   duration: string;
   initialPosition: string;
-}> = ({ className, animationName, duration, initialPosition }) => {
+}> = ({ color, className, animationName, duration, initialPosition }) => {
   return (
     <div
       className={`blob ${className}`}
       style={{
+        backgroundColor: color,
         animation: `${animationName} ${duration} infinite ease-in-out`,
         transform: `translate(${initialPosition})`,
       }}
@@ -39,7 +41,7 @@ const Blob: React.FC<{
   );
 };
 
-const Blobs: React.FC = () => {
+const Blobs: React.FC<{ dark?: boolean }> = ({ dark = false }) => {
   useEffect(() => {
     const style = document.createElement('style');
     style.innerHTML = `
@@ -59,50 +61,33 @@ const Blobs: React.FC = () => {
   const randomPosition = () =>
     `${Math.random() * 100}vw, ${Math.random() * 100}vh`;
 
+  // Light mode: bright pastel blobs. Dark mode: darker grey, orange and
+  // purple glows that read on a near-black background.
+  const palette = dark
+    ? [
+        '#52525B', // grey
+        '#EA580C', // orange
+        '#7C3AED', // purple
+        '#3F3F46', // dark grey
+        '#9A3412', // burnt orange
+        '#4C1D95', // deep purple
+        '#6D28D9', // violet
+      ]
+    : ['#FFA07A', '#98FB98', '#87CEFA', '#FFD700', '#BA55D3', '#40E0D0', '#FF6347'];
+  const blend = dark ? 'mix-blend-screen' : 'mix-blend-color';
+
   return (
     <div className="absolute w-full border overflow-hidden -z-10">
-      <Blob
-        className="bg-[#FFA07A] w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 mix-blend-multiply"
-        animationName="animateBlob1"
-        duration="12s"
-        initialPosition={randomPosition()}
-      />
-      <Blob
-        className="bg-[#98FB98] w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 mix-blend-color"
-        animationName="animateBlob2"
-        duration="15s"
-        initialPosition={randomPosition()}
-      />
-      <Blob
-        className="bg-[#87CEFA] w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 mix-blend-color"
-        animationName="animateBlob3"
-        duration="18s"
-        initialPosition={randomPosition()}
-      />
-      <Blob
-        className="bg-[#FFD700] w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 mix-blend-color"
-        animationName="animateBlob4"
-        duration="21s"
-        initialPosition={randomPosition()}
-      />
-      <Blob
-        className="bg-[#BA55D3] w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 mix-blend-color"
-        animationName="animateBlob5"
-        duration="24s"
-        initialPosition={randomPosition()}
-      />
-      <Blob
-        className="bg-[#40E0D0] w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 mix-blend-color"
-        animationName="animateBlob6"
-        duration="27s"
-        initialPosition={randomPosition()}
-      />
-      <Blob
-        className="bg-[#FF6347] w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 mix-blend-color"
-        animationName="animateBlob7"
-        duration="30s"
-        initialPosition={randomPosition()}
-      />
+      {palette.map((color, i) => (
+        <Blob
+          key={color}
+          color={color}
+          className={`w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
+          animationName={`animateBlob${(i % 5) + 1}`}
+          duration={`${12 + i * 3}s`}
+          initialPosition={randomPosition()}
+        />
+      ))}
     </div>
   );
 };

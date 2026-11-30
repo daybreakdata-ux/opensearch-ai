@@ -1,38 +1,71 @@
 'use client'
 
-import { useMediaQuery } from '@/components/hooks/useMediaQuery';
 import createGlobe from 'cobe';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
-function Globe() {
+// The globe is sized from the viewport, not the layout around it:
+// at least a full screen width in portrait, capped by viewport height
+// in landscape and by 720px on desktop.
+function viewportGlobeSize() {
+  if (typeof window === 'undefined') return 0;
+  return Math.max(
+    200,
+    Math.min(window.innerWidth, window.innerHeight * 0.92, 720),
+  );
+}
+
+function Globe({ dark = false }: { dark?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lgScreen = useMediaQuery('(min-width: 1024px)')
+  const [size, setSize] = useState(0);
+
+  // Re-measure on any resize (including rotating the phone). The globe is
+  // rebuilt from the measured size, so it can never get stuck at a stale
+  // viewport size.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      const next = viewportGlobeSize();
+      // Debounce: rotations fire a burst of resizes; rebuild once it settles.
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        setSize((prev) => (Math.abs(prev - next) > 4 ? next : prev));
+      }, 120);
+    };
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
 
   useEffect(() => {
+    if (!canvasRef?.current || size <= 0) return;
     let phi = 0;
 
-    if (!canvasRef?.current) return;
-    const globe = createGlobe(canvasRef?.current, {
+    const globe = createGlobe(canvasRef.current, {
       devicePixelRatio: 2,
-      width: lgScreen ? 1200 : 600,
-      height: lgScreen ? 1200 : 600,
+      width: size * 2,
+      height: size * 2,
       phi: 0,
       theta: 0,
-      dark: 0,
+      dark: dark ? 1 : 0,
       diffuse: 1.2,
       mapSamples: 16000,
-      mapBrightness: 6,
-      baseColor: [1, 1, 1],
-      markerColor: [0.1, 0.8, 1],
-      glowColor: [1, 1, 1],
+      mapBrightness: dark ? 4 : 6,
+      baseColor: dark ? [0.16, 0.15, 0.22] : [1, 1, 1],
+      markerColor: dark ? [0.65, 0.45, 1] : [0.1, 0.8, 1],
+      glowColor: dark ? [0.55, 0.4, 1] : [1, 1, 1],
       markers: [
         // longitude latitude
         { location: [37.7595, -122.4367], size: 0.03 },
         { location: [40.7128, -74.006], size: 0.1 },
       ],
-      scale: 0.5,
-      opacity: 0.5,
+      scale: 1,
+      opacity: dark ? 0.75 : 0.5,
       onRender: (state) => {
         // Called on every animation frame.
         // `state` will be an empty object, return updated params.
@@ -44,23 +77,20 @@ function Globe() {
     return () => {
       globe.destroy();
     };
-  }, []);
+  }, [size, dark]);
 
   return (
-    <div className="relative overflow-hidden"
-      style={{
-        width: lgScreen ? 300 : 150,
-        height: lgScreen ? 300 : 150,
-      }}
+    <div
+      className="relative overflow-hidden"
+      style={{ width: size || '100vw', height: size || '100vw' }}
     >
       <canvas
         ref={canvasRef}
         style={{
-          width: lgScreen ? 600 : 300,
-          height: lgScreen ? 600 : 300,
+          width: '100%',
+          height: '100%',
           aspectRatio: 1,
         }}
-        className='absolute -left-1/2 -top-1/2'
       />
     </div>
   );
