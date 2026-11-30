@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-// Admin center for OpenSearch. Reachable ONLY by typing /admin directly —
+// Admin center for Orion. Reachable ONLY by typing /admin directly —
 // nothing in the app links here. Password gate + 12h session cookie;
 // settings are stored in Vercel KV when connected, otherwise the page
 // shows the live defaults and says saving won't stick.
@@ -178,7 +178,7 @@ export default function AdminPage() {
 	if (!snap.authenticated) {
 		return (
 			<main className="min-h-screen flex flex-col items-center justify-center p-6 gap-4">
-				<h1 className="text-2xl font-bold">OpenSearch Admin</h1>
+				<h1 className="text-2xl font-bold">Orion Admin</h1>
 				{!snap.hasPassword ? (
 					<p className="text-sm text-red-600 max-w-md text-center">
 						No admin password is set. Set the ADMIN_PASSWORD_HASH
@@ -220,7 +220,7 @@ export default function AdminPage() {
 	return (
 		<main className="min-h-screen flex flex-col items-center p-4 md:p-8 gap-4">
 			<div className="w-full max-w-3xl flex items-center justify-between">
-				<h1 className="text-2xl font-bold">OpenSearch Admin</h1>
+				<h1 className="text-2xl font-bold">Orion Admin</h1>
 				<button
 					className="rounded-lg border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm"
 					onClick={logout}
