@@ -9,12 +9,19 @@ const milling = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Open Search GPT",
-  description: "Open-source SearchGPT, but better.",
+  title: "OpenSearch",
+  description:
+    "OpenSearch by Daybreak Digital — a personalised AI search engine that learns about you as you browse.",
   icons: {
     icon: "/logo.png",
   },
   manifest: "/manifest.webmanifest",
+  openGraph: {
+    title: "OpenSearch",
+    description:
+      "OpenSearch by Daybreak Digital — a personalised AI search engine that learns about you as you browse.",
+    type: "website",
+  },
 };
 
 export default function RootLayout({

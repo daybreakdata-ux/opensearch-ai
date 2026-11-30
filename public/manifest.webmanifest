@@ -4,8 +4,8 @@
   "display": "standalone",
   "scope": "/",
   "start_url": "/",
-  "name": "Open Search GPT",
-  "short_name": "osGPT",
+  "name": "OpenSearch",
+  "short_name": "OpenSearch",
   "icons": [
     {
       "src": "/logo.svg",
