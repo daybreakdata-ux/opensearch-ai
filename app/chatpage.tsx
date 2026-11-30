@@ -107,6 +107,11 @@ function ChatPage({ user }: { user: Session | null }) {
   const [locationMenuMode, setLocationMenuMode] = useState<"manual" | null>(null);
   const [preciseManualInput, setPreciseManualInput] = useState("");
   const [locationStatus, setLocationStatus] = useState<string | null>(null);
+  // Follow-up questions about the current topic (Justin's 2026-11-30
+  // request): a button at the bottom-right of the answer area opens a
+  // composer; sending appends to the same chat, with the same sources.
+  const [followUpInput, setFollowUpInput] = useState("");
+  const [showFollowUp, setShowFollowUp] = useState(false);
   const effectiveLocation = locationOverride ?? autoLocation;
   const searchInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -235,6 +240,26 @@ function ChatPage({ user }: { user: Session | null }) {
     setLocationStatus(null);
   };
 
+  // Follow-up: append the question to the same chat, with the same search
+  // results as context, so the model answers about the current topic.
+  const submitFollowUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = followUpInput.trim();
+    if (!q || !searchResultsData || isChatLoading) return;
+    setFollowUpInput("");
+    await append(
+      { role: "user", content: q },
+      {
+        body: {
+          data: searchResultsData,
+          input: q,
+          location:
+            searchResultsData.location ?? effectiveLocation ?? undefined,
+        },
+      },
+    );
+  };
+
   // React Query hooks
   const { data: userMemories = [], refetch: refetchMemories, isLoading: isLoadingMemories } = useMemories(user);
   const deleteMemoryMutation = useDeleteMemory(user);
@@ -354,7 +379,7 @@ function ChatPage({ user }: { user: Session | null }) {
 
   return (
     <div className="relative h-[100dvh] overflow-x-clip">
-      <div className="absolute flex max-h-screen h-full overflow-hidden items-center justify-center w-full -z-10 blur-xl">
+      <div className="absolute flex max-h-screen h-full overflow-hidden items-center justify-center w-full -z-10">
         {/* Once the answer loads, the blobs glide to the screen edges and
             stay there as a glow, leaving a clear middle to read against. */}
         <Blobs dark={isDark} settled={!!searchResultsData} />
@@ -368,8 +393,19 @@ function ChatPage({ user }: { user: Session | null }) {
                   onClick={() => {
                     window.location.reload();
                   }}
+                  aria-label="Home"
+                  title="Home"
+                  className="text-foreground hover:text-muted-foreground p-1"
                 >
-                  Home
+                  <svg
+                    width="22"
+                    height="22"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
+                  </svg>
                 </button>
               ) : (
                 <div className="flex flex-col gap-4 justify-center">
@@ -380,7 +416,7 @@ function ChatPage({ user }: { user: Session | null }) {
                     <div className='-mt-1 pr-1'>
                       <Image
                         src={logo}
-                        alt="OpenSearch Logo"
+                        alt="Orion Logo"
                         className="invert dark:invert-0"
                         width={48}
                         height={48}
@@ -388,8 +424,8 @@ function ChatPage({ user }: { user: Session | null }) {
                       />
                     </div>
                     <div className='space-y-0.5 '>
-                      <h1 className='text-3xl font-light leading-none whitespace-nowrap'>OpenSearch</h1>
-                      <h1 className='text-sm ml-0.5 tracking-widest font-light font-sans leading-none text-muted-foreground'>by Daybreak Digital</h1>
+                      <h1 className='text-3xl font-light leading-none whitespace-nowrap'>Orion</h1>
+                      <h1 className='text-sm ml-0.5 tracking-widest font-light font-sans leading-none text-orange-500'>by Daybreak Digital</h1>
                     </div>
                   </a>
 
@@ -634,6 +670,52 @@ function ChatPage({ user }: { user: Session | null }) {
                 </div>
               )}
 
+              {/* Follow-up button: sticks to the bottom-right of the answer
+                  area while it scrolls, and opens a composer to ask more
+                  about the current topic. */}
+              <div className="mt-auto sticky bottom-3 flex flex-col items-end gap-2">
+                {showFollowUp && (
+                  <form
+                    onSubmit={submitFollowUp}
+                    className="w-full max-w-md flex gap-2 items-end"
+                  >
+                    <textarea
+                      value={followUpInput}
+                      onChange={(e) => setFollowUpInput(e.target.value)}
+                      rows={1}
+                      placeholder="Ask a follow-up…"
+                      className="rounded-xl border border-blue-500/50 dark:border-purple-500/50 p-3 bg-white bg-opacity-80 dark:bg-neutral-900 dark:bg-opacity-90 backdrop-blur-xl text-sm w-full resize-none"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) submitFollowUp(e);
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={isChatLoading || !followUpInput.trim()}
+                      className="rounded-lg bg-black text-white dark:bg-white dark:text-black px-3 py-2 text-sm disabled:opacity-50 shrink-0"
+                    >
+                      Send
+                    </button>
+                  </form>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowFollowUp((v) => !v)}
+                  className="rounded-full bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-sm shadow-lg flex items-center gap-2"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" />
+                  </svg>
+                  Follow up
+                </button>
+              </div>
+
               </div>
               {/* Sources: pinned to the bottom on mobile (the answer scrolls
                   above them); below the answer on desktop. A failed chat
@@ -647,7 +729,12 @@ function ChatPage({ user }: { user: Session | null }) {
           ) : (
             <div className="flex flex-col gap-4 w-full items-center justify-center -mt-40">
               <Globe dark={isDark} />
-              <div className="text-4xl md:text-6xl">OpenSearch</div>
+              <div className="flex flex-col items-center gap-2">
+                <div className="text-4xl md:text-6xl">Orion</div>
+                <div className="text-base md:text-lg text-muted-foreground">
+                  The answer to everything
+                </div>
+              </div>
 
               {user && user.user ? (
                 <form
