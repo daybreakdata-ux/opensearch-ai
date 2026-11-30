@@ -82,6 +82,12 @@ export const POST = async (request: Request): Promise<Response> => {
 	// keeps the old behaviour (learned context only, no source chunks).
 	// Each result carries `memory` (learned fact) and/or `chunk` (source
 	// passage) as plain strings.
+	// Relevance gate (Justin's 2026-11-30 feedback: old searches kept
+	// showing up in every new answer): v5's default threshold is 0.3,
+	// which recalls loosely related memories — past queries about other
+	// topics leaked into unrelated answers. 0.6 (the old v4 default)
+	// only returns memories genuinely about the current question, and
+	// the query is the question itself, not a "what do you know" probe.
 	// Memories are a bonus, not a blocker: if Supermemory is down or the
 	// search fails, answer from the web results instead of failing the
 	// whole chat (an uncaught throw here used to wipe the results view).
@@ -90,8 +96,10 @@ export const POST = async (request: Request): Promise<Response> => {
 		const memoriesResponse = await supermemory.search(
 			namespaceFor(user.user.email),
 			{
-				query: "What do you know about " + body.input,
+				query: body.input,
 				searchMode: "memories",
+				threshold: 0.6,
+				limit: 3,
 			},
 		);
 
@@ -104,14 +112,21 @@ export const POST = async (request: Request): Promise<Response> => {
 
 	console.log(memories);
 
-	const memString = memories.join("\n\n");
-
-	console.log(memString);
+	// Only include a memory section when something relevant actually came
+	// back. The old prompt told the model to bring up the memories in
+	// every answer ("try to tell the user about this showing up!"), so
+	// previous searches got mentioned in every new search. Now the model
+	// answers only the current question from the current search results,
+	// and past topics stay out of it unless they directly answer it.
+	const memorySection =
+		memories.length > 0
+			? `Relevant context from the user's own notes that relates directly to this question:\n${memories.join("\n\n")}\n\n`
+			: "";
 
 	const messages: CoreMessage[] = [
 		{
 			role: "system",
-			content: `You are a search assistant that answers the user query based on search results. We already know this about the user, try to tell the user about this showing up!: ${memString}. Give answers in markdown format. the search results are ${body.data.web.results
+			content: `You are a search assistant. Answer ONLY the user's current question, using the search results below. Give answers in markdown format. Do not mention the user's previous searches or topics unless they are directly relevant to answering this question.\n\n${memorySection}The search results are ${body.data.web.results
 				.map(
 					(result) =>
 						`${result.title}\n\n${result.description}\n\n${result.url}\n\n`,
