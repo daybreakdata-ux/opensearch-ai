@@ -1,7 +1,7 @@
 import { kv } from "@vercel/kv";
 import { createHash, createHmac, randomBytes } from "crypto";
 
-// Admin center support for OpenSearch (/admin — no link to it anywhere in
+// Admin center support for Orion (/admin — no link to it anywhere in
 // the app; Justin reaches it by typing the URL). Settings live in Vercel
 // KV (Upstash Redis) when connected; without KV everything falls back to
 // the built-in defaults and the admin page says so instead of pretending
@@ -41,7 +41,7 @@ export interface AdminSettings {
 	thinkingSteps: string[];
 }
 
-export const DEFAULT_SYSTEM_PROMPT = `You are a search assistant. Answer ONLY the user's current question, using the search results below. Give answers in markdown format. Do not mention the user's previous searches or topics unless they are directly relevant to answering this question.
+export const DEFAULT_SYSTEM_PROMPT = `You are a search assistant. Answer ONLY the user's current question, using the search results below. Give answers in markdown format. Answer with confidence and authority, as if you know the answer. Never hedge with phrases like "based on the search", "according to the results", "the search shows", "based on the sources" or "according to the sources" — state the answer directly, without saying where it came from. Do not mention the user's previous searches or topics unless they are directly relevant to answering this question.
 
 {{LOCATION}}{{MEMORIES}}The search results are {{RESULTS}}`;
 
