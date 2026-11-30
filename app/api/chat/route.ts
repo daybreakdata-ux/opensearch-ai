@@ -58,6 +58,7 @@ export const POST = async (request: Request): Promise<Response> => {
 		data: BingResults;
 		input: string;
 		location?: string;
+		messages?: { role: string; content: string }[];
 	};
 
 	const user = await auth();
@@ -136,6 +137,35 @@ export const POST = async (request: Request): Promise<Response> => {
 		)
 		.join(" ");
 
+	// Follow-ups (Justin's 2026-11-30 request): the client sends the full
+	// conversation with a follow-up question. Use it when present, so the
+	// model answers in context; otherwise answer the single question.
+	// History is capped and sanitised to user/assistant roles only, and
+	// the current question is always the last message.
+	const history: CoreMessage[] = Array.isArray(body.messages)
+		? body.messages
+				.filter(
+					(m) =>
+						m &&
+						(m.role === "user" || m.role === "assistant") &&
+						typeof m.content === "string",
+				)
+				.slice(-10)
+				.map((m) => ({
+					role: m.role as "user" | "assistant",
+					content: m.content,
+				}))
+		: [];
+	if (
+		history.length === 0 ||
+		history[history.length - 1]?.content !== body.input
+	) {
+		history.push({
+			role: "user",
+			content: body.input ?? "No question",
+		});
+	}
+
 	const messages: CoreMessage[] = [
 		{
 			role: "system",
@@ -146,10 +176,7 @@ export const POST = async (request: Request): Promise<Response> => {
 				body.location ?? body.data.location ?? null,
 			),
 		},
-		{
-			role: "user",
-			content: body.input ?? "No question",
-		},
+		...history,
 	];
 
 	const stream = await (async () => {
