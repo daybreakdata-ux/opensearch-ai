@@ -4,7 +4,6 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { CoreMessage, streamText } from "ai";
 import { Supermemory } from "supermemory";
 
-export const runtime = "edge";
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 const supermemoryApiKey = process.env.SUPERMEMORY_API_KEY;
