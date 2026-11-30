@@ -28,6 +28,36 @@ import { useSearchParams } from "next/navigation";
 import WebReferences from "@/components/web-references";
 import { getSearchResultsFromMemory } from './actions';
 
+// Replaces the old "Generating..." line: cycles through the real steps of a
+// search so it reads like thinking, not a spinner.
+const THINKING_STEPS = [
+  "Searching the web",
+  "Checking your saved memories",
+  "Reading the sources",
+  "Writing the answer",
+];
+
+function ThinkingSteps() {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const id = setInterval(
+      () => setStep((s) => (s + 1) % THINKING_STEPS.length),
+      1600,
+    );
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <div className="flex items-center gap-3 text-lg text-muted-foreground">
+      <span className="flex gap-1.5">
+        <span className="w-2 h-2 rounded-full bg-current animate-bounce" />
+        <span className="w-2 h-2 rounded-full bg-current animate-bounce [animation-delay:150ms]" />
+        <span className="w-2 h-2 rounded-full bg-current animate-bounce [animation-delay:300ms]" />
+      </span>
+      <span>{THINKING_STEPS[step]}…</span>
+    </div>
+  );
+}
+
 function ChatPage({ user }: { user: Session | null }) {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
@@ -176,7 +206,7 @@ function ChatPage({ user }: { user: Session | null }) {
         <Blobs dark={isDark} />
       </div>
       <main className="min-h-screen flex flex-col items-center p-8  md:pt-16 md:px-16">
-        <div className="sticky top-0 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex bg-white/80 dark:bg-neutral-950/80 backdrop-blur-md py-2">
+        <div className="sticky top-2 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex py-2">
           <div className="flex gap-4 w-full flex-row items-center justify-between">
             {
               searchResultsData ? (
@@ -351,10 +381,6 @@ function ChatPage({ user }: { user: Session | null }) {
         <div className="h-full flex-grow flex flex-col items-center justify-center w-full">
           {searchResultsData ? (
             <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-8">
-              {/* Sources stay visible even if the answer stream fails — they
-                  used to live inside each message, so a failed chat wiped
-                  the whole page blank. */}
-              <WebReferences searchResults={searchResultsData} />
               {messages.length === 0 ? (
                 <div className="flex gap-4 font-bold text-2xl">
                   <span>{searchResultsData.query?.original}</span>
@@ -385,20 +411,24 @@ function ChatPage({ user }: { user: Session | null }) {
 
               {messages.length > 0 && messages[messages.length - 1].role === 'user' && isChatLoading && (
                 <div className="w-full max-w-3xl">
-                  <div className="flex items-center gap-2 text-lg">
-                    <LoadingSpinner />
-
-                    <span>Generating...</span>
-                  </div>
+                  <ThinkingSteps />
                 </div>
               )}
 
               {chatError && (
                 <div className="w-full max-w-3xl rounded-xl border border-red-300 bg-red-50 dark:bg-red-950 dark:border-red-800 p-4 text-sm">
                   The answer didn&apos;t come through — the AI service is busy right now.
-                  Your source links are above; try the search again in a moment.
+                  Your source links are below; try the search again in a moment.
                 </div>
               )}
+
+              {/* Sources sit below the answer, with a label — they used to
+                  render above it, and a failed chat once wiped the whole
+                  page blank because they lived inside the messages. */}
+              <div className="w-full max-w-3xl">
+                <p className="text-sm font-semibold text-muted-foreground mb-2">Sources</p>
+                <WebReferences searchResults={searchResultsData} />
+              </div>
             </div>
           ) : (
             <div className="flex flex-col gap-4 w-full items-center justify-center -mt-40">
@@ -468,6 +498,11 @@ function ChatPage({ user }: { user: Session | null }) {
                   />
                   <p className="text-center mt-1">Sign in with Google</p>
                 </button>
+              )}
+              {isSearching && (
+                <div className="w-full max-w-xl flex justify-start px-1">
+                  <ThinkingSteps />
+                </div>
               )}
             </div>
           )}</div>

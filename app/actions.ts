@@ -28,13 +28,20 @@ interface TavilyResult {
 
 interface TavilyResponse {
 	results?: TavilyResult[];
+	// Returned when include_images is set: image URLs relevant to the query.
+	images?: (string | { url?: string })[];
 }
 
 // Map Tavily's result shape onto the app's existing BingResults shape so
 // the chat route and the WebReferences UI keep working unchanged.
 // Tavily even returns a favicon per result, which the UI uses.
 const toBingResults = (query: string, data: TavilyResponse): BingResults => {
-	const results = (data.results ?? []).map((result) => {
+	// Tavily's images are query-level, not per-result; hand them out in
+	// order so source cards can show a picture when one exists.
+	const images = (data.images ?? [])
+		.map((img) => (typeof img === "string" ? img : img?.url))
+		.filter((src): src is string => Boolean(src));
+	const results = (data.results ?? []).map((result, index) => {
 		let hostname = "";
 		let scheme = "https";
 		try {
@@ -67,6 +74,8 @@ const toBingResults = (query: string, data: TavilyResponse): BingResults => {
 				favicon: result.favicon ?? "",
 				path: "",
 			},
+			// The card renders this when present; undefined keeps text-only.
+			thumbnail: images[index] ? { src: images[index] } : undefined,
 		};
 	});
 
@@ -111,6 +120,7 @@ export const getSearchResultsFromMemory = async (
 				query,
 				max_results: 10,
 				search_depth: "basic",
+				include_images: true,
 			}),
 		});
 
