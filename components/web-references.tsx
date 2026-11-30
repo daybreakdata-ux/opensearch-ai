@@ -32,7 +32,7 @@ export default function WebReferences({
 							.slice(0, 6)
 							.map((item: any, index: number) => (
 								<div
-									key={`SearchResults`}
+									key={item.url ?? `result-${index}`}
 									className="bg-white border border-neutral-400 backdrop-blur-md rounded-xl bg-opacity-30 w-96 flex flex-col gap-4 p-2"
 								>
 									<a
@@ -43,11 +43,13 @@ export default function WebReferences({
 									>
 										<div className="flex flex-col gap-2">
 											<div className="flex gap-2 items-center">
-												<img
-													src={item.meta_url.favicon}
-													alt={item.description}
-													className="w-4 h-4 object-cover rounded"
-												/>
+												{item.meta_url?.favicon ? (
+													<img
+														src={item.meta_url.favicon}
+														alt=""
+														className="w-4 h-4 object-cover rounded"
+													/>
+												) : null}
 												<h2 className="font-semibold line-clamp-2 text-sm text-neutral-500">
 													{item.title}
 												</h2>
@@ -126,11 +128,13 @@ export default function WebReferences({
 									{item.title}
 								</h2>
 								<div className="flex gap-2 items-center  rounded-full w-auto my-1">
-									<img
-										src={item.meta_url.favicon}
-										alt={item.description}
-										className="w-4 h-4 object-cover rounded"
-									/>
+									{item.meta_url?.favicon ? (
+										<img
+											src={item.meta_url.favicon}
+											alt=""
+											className="w-4 h-4 object-cover rounded"
+										/>
+									) : null}
 									<p>{extractDomain(item.url)}</p>
 								</div>
 								<p

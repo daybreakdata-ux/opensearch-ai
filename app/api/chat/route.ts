@@ -1,12 +1,43 @@
 import { BingResults } from "@/app/types";
 import { auth } from "@/server/auth";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { CoreMessage, streamText } from "ai";
+import { CoreMessage, generateText, streamText } from "ai";
 import { Supermemory } from "supermemory";
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 const supermemoryApiKey = process.env.SUPERMEMORY_API_KEY;
+
+// Gemini models fail with 503 "high demand" under load (seen 2026-11-30
+// on gemini-3.5-flash). Try each in order: a 1-token probe call finds a
+// model that is actually answering right now, so the real stream runs on
+// a live model instead of retrying a dead one 3 times and wiping the page.
+const MODEL_CANDIDATES = [
+	"gemini-3.5-flash",
+	"gemini-2.0-flash",
+	"gemini-2.5-flash-lite",
+];
+
+const pickWorkingModel = async (
+	google: ReturnType<typeof createGoogleGenerativeAI>,
+): Promise<string | null> => {
+	for (const name of MODEL_CANDIDATES) {
+		try {
+			await generateText({
+				model: google(name),
+				prompt: "ok",
+				maxTokens: 1,
+				maxRetries: 0,
+				abortSignal: AbortSignal.timeout(15000),
+			});
+			return name;
+		} catch (e) {
+			console.error(`Model ${name} unavailable, trying next`, e);
+		}
+	}
+	return null;
+};
+
 
 // Same sanitizer as namespaceFor in app/actions.ts — v5 namespaces must
 // match /^[a-zA-Z0-9_:-]+$/, so a raw email (with @ and .) is rejected.
@@ -89,10 +120,30 @@ export const POST = async (request: Request): Promise<Response> => {
 		},
 	];
 
-	const stream = await streamText({
-		model: google("gemini-3.5-flash"),
-		messages: messages,
+	const stream = await (async () => {
+		const modelName = await pickWorkingModel(google);
+		if (!modelName) {
+			throw new Error("All Gemini models unavailable");
+		}
+		console.log(`Answering with ${modelName}`);
+		return streamText({
+			model: google(modelName),
+			messages: messages,
+			// A stalled stream used to hang the function until Vercel killed
+			// it at 300 s; fail fast instead so the client can show an error.
+			abortSignal: AbortSignal.timeout(120000),
+		});
+	})().catch((e) => {
+		console.error("Chat stream failed", e);
+		return null;
 	});
+
+	if (!stream) {
+		return new Response(
+			"The answer service is busy right now. Please try again in a moment.",
+			{ status: 503 },
+		);
+	}
 
 	return stream.toDataStreamResponse();
 };

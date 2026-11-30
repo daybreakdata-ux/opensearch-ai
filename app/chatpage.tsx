@@ -46,6 +46,7 @@ function ChatPage({ user }: { user: Session | null }) {
     append,
     setInput,
     isLoading: isChatLoading,
+    error: chatError,
   } = useChat();
 
   const [customUserMemory, setCustomUserMemory] = useState<string | null>(null);
@@ -350,37 +351,52 @@ function ChatPage({ user }: { user: Session | null }) {
         <div className="h-full flex-grow flex flex-col items-center justify-center w-full">
           {searchResultsData ? (
             <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-8">
-              {messages.map((message, i) => (
-                <div key={`message-${i}`} className="w-full max-w-3xl flex flex-col gap-2">
-                  {message.role === 'user' ? (
-                    <div className="flex gap-4 font-bold text-2xl">
-                      <img
-                        src={user?.user?.image ?? '/user-placeholder.svg'}
-                        className="rounded-full w-10 h-10 border-2 border-primary-foreground"
-                        alt="User profile picture"
-                      />
-                      <span>{message.content}</span>
-                    </div>
-                  ) : (
-                    <div>
-                      <WebReferences searchResults={searchResultsData} />
-                      <div className="prose lg:prose-xl" key={message.id}>
-                        <Markdown>{message.content}</Markdown>
-                      </div>
-
-                    </div>
-                  )}
+              {/* Sources stay visible even if the answer stream fails — they
+                  used to live inside each message, so a failed chat wiped
+                  the whole page blank. */}
+              <WebReferences searchResults={searchResultsData} />
+              {messages.length === 0 ? (
+                <div className="flex gap-4 font-bold text-2xl">
+                  <span>{searchResultsData.query?.original}</span>
                 </div>
-              ))}
+              ) : (
+                messages.map((message, i) => (
+                  <div key={`message-${i}`} className="w-full max-w-3xl flex flex-col gap-2">
+                    {message.role === 'user' ? (
+                      <div className="flex gap-4 font-bold text-2xl">
+                        <img
+                          src={user?.user?.image ?? '/user-placeholder.svg'}
+                          className="rounded-full w-10 h-10 border-2 border-primary-foreground"
+                          alt="User profile picture"
+                        />
+                        <span>{message.content}</span>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="prose lg:prose-xl" key={message.id}>
+                          <Markdown>{message.content}</Markdown>
+                        </div>
+
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
 
               {messages.length > 0 && messages[messages.length - 1].role === 'user' && isChatLoading && (
                 <div className="w-full max-w-3xl">
-                  <WebReferences searchResults={searchResultsData} />
                   <div className="flex items-center gap-2 text-lg">
                     <LoadingSpinner />
 
                     <span>Generating...</span>
                   </div>
+                </div>
+              )}
+
+              {chatError && (
+                <div className="w-full max-w-3xl rounded-xl border border-red-300 bg-red-50 dark:bg-red-950 dark:border-red-800 p-4 text-sm">
+                  The answer didn&apos;t come through — the AI service is busy right now.
+                  Your source links are above; try the search again in a moment.
                 </div>
               )}
             </div>
