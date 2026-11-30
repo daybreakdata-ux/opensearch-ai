@@ -22,7 +22,6 @@ import {
   CredenzaFooter,
   CredenzaHeader,
   CredenzaTitle,
-  CredenzaTrigger,
 } from "@/components/ui/credenza";
 import { useSearchParams } from "next/navigation";
 import WebReferences from "@/components/web-references";
@@ -99,6 +98,66 @@ function ChatPage({ user }: { user: Session | null }) {
   const [showMemoryDisclaimer, setShowMemoryDisclaimer] = useState(false);
   const [showDeletionDisclaimer, setShowDeletionDisclaimer] = useState(false);
 
+  // Header menu + location. The menu replaces the old "Saved memories" and
+  // theme buttons in the header; the memories modal is opened from it.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [autoLocation, setAutoLocation] = useState<string | null>(null);
+  const [locationOverride, setLocationOverride] = useState<string | null>(null);
+  const [locationInput, setLocationInput] = useState("");
+  const effectiveLocation = locationOverride ?? autoLocation;
+  const searchInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Detected location (Vercel IP geolocation) + the user's manual override.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("opensearch-location");
+      if (saved) {
+        setLocationOverride(saved);
+        setLocationInput(saved);
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+    fetch("/api/location")
+      .then((r) => (r.ok ? (r.json() as Promise<{ location?: string | null } | null>) : null))
+      .then((data) => {
+        if (data?.location) setAutoLocation(data.location);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Auto-grow the search box: one line tall until the text wraps.
+  useEffect(() => {
+    const el = searchInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  }, [input]);
+
+  const saveLocation = () => {
+    const value = locationInput.trim();
+    if (value) {
+      try {
+        localStorage.setItem("opensearch-location", value);
+      } catch {
+        // Ignore storage failures.
+      }
+      setLocationOverride(value);
+    }
+    setMenuOpen(false);
+  };
+
+  const clearLocation = () => {
+    try {
+      localStorage.removeItem("opensearch-location");
+    } catch {
+      // Ignore storage failures.
+    }
+    setLocationOverride(null);
+    setLocationInput("");
+    setMenuOpen(false);
+  };
+
   // React Query hooks
   const { data: userMemories = [], refetch: refetchMemories, isLoading: isLoadingMemories } = useMemories(user);
   const deleteMemoryMutation = useDeleteMemory(user);
@@ -150,7 +209,7 @@ function ChatPage({ user }: { user: Session | null }) {
     try {
       // For search, we'll still use the server action directly since it needs to be called on form submit
       // and we want to handle the chat flow
-      const data = await getSearchResultsFromMemory(query, user);
+      const data = await getSearchResultsFromMemory(query, user, effectiveLocation);
       if (!data) {
         setIsSearching(false);
         return;
@@ -165,12 +224,13 @@ function ChatPage({ user }: { user: Session | null }) {
         }, {
           body: {
             data,
-            input: query
+            input: query,
+            location: data.location ?? effectiveLocation ?? undefined,
           }
         })
       }
 
-      handleSubmit(e, { body: { data, input: query } });
+      handleSubmit(e, { body: { data, input: query, location: data.location ?? effectiveLocation ?? undefined } });
     } catch (error) {
       console.error('Search error:', error);
       setIsSearching(false);
@@ -268,17 +328,6 @@ function ChatPage({ user }: { user: Session | null }) {
                     setShowDeletionDisclaimer(false);
                   }
                 }}>
-                  <CredenzaTrigger asChild>
-                    <button
-                      onClick={() => {
-                        refetchMemories();
-                        setIsMemoriesModalOpen(true);
-                      }}
-                      className="p-4 w-fit text-left lg:w-auto"
-                    >
-                      Saved memories
-                    </button>
-                  </CredenzaTrigger>
                   <CredenzaContent>
                     <CredenzaHeader>
                       <CredenzaTitle className="text-lg font-bold">
@@ -372,30 +421,83 @@ function ChatPage({ user }: { user: Session | null }) {
                   </CredenzaContent>
                 </Credenza>
               )}
-              <button
-                onClick={toggleTheme}
-                aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-                title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="flex items-center gap-2 py-4"
-              >
-                {isDark ? (
+              {/* Hamburger menu (replaces the old "Saved memories" and
+                  theme buttons in the header). No link to /admin anywhere. */}
+              <div className="relative">
+                <button
+                  onClick={() => setMenuOpen((o) => !o)}
+                  aria-label="Menu"
+                  title="Menu"
+                  className="flex items-center p-2"
+                >
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
                   </svg>
-                ) : (
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
-                  </svg>
+                </button>
+                {menuOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+                    <div className="absolute right-0 top-full mt-2 z-50 w-72 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg overflow-hidden">
+                      {user?.user && (
+                        <button
+                          onClick={() => {
+                            refetchMemories();
+                            setIsMemoriesModalOpen(true);
+                            setMenuOpen(false);
+                          }}
+                          className="w-full text-left px-4 py-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        >
+                          Saved memories
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          toggleTheme();
+                          setMenuOpen(false);
+                        }}
+                        className="w-full text-left px-4 py-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      >
+                        {isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                      </button>
+                      <div className="border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex flex-col gap-2">
+                        <p className="text-xs font-semibold text-muted-foreground">
+                          Location{effectiveLocation ? `: ${effectiveLocation}` : ''}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Searches are tailored to where you are.
+                        </p>
+                        <input
+                          value={locationInput}
+                          onChange={(e) => setLocationInput(e.target.value)}
+                          placeholder={autoLocation ?? 'City, State'}
+                          className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent p-2 text-sm w-full"
+                        />
+                        <div className="flex gap-2">
+                          <button onClick={saveLocation} className="rounded-md bg-black text-white dark:bg-white dark:text-black px-3 py-1.5 text-sm">
+                            Save
+                          </button>
+                          {locationOverride && (
+                            <button onClick={clearLocation} className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm">
+                              Use detected
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </>
                 )}
-              </button>
+              </div>
             </div>
 
 
           </div>
         </div>
-        <div className="h-full flex-grow flex flex-col items-center justify-center w-full">
+        {/* Results start at the top (the old justify-center left a large
+            empty space above them on tall screens); the home view stays
+            centered. */}
+        <div className={`h-full flex-grow flex flex-col items-center w-full ${searchResultsData ? 'justify-start' : 'justify-center'}`}>
           {searchResultsData ? (
-            <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-8">
+            <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2">
               {messages.length === 0 ? (
                 <div className="flex gap-4 font-bold text-2xl">
                   <span>{searchResultsData.query?.original}</span>
@@ -414,7 +516,7 @@ function ChatPage({ user }: { user: Session | null }) {
                       </div>
                     ) : (
                       <div>
-                        <div className="prose lg:prose-xl" key={message.id}>
+                        <div className="prose dark:prose-invert lg:prose-xl" key={message.id}>
                           <Markdown>{message.content}</Markdown>
                         </div>
 
@@ -422,6 +524,12 @@ function ChatPage({ user }: { user: Session | null }) {
                     )}
                   </div>
                 ))
+              )}
+
+              {searchResultsData.location && (
+                <p className="text-xs text-muted-foreground">
+                  Results near {searchResultsData.location}
+                </p>
               )}
 
               {messages.length > 0 && messages[messages.length - 1].role === 'user' && isChatLoading && (
@@ -459,12 +567,13 @@ function ChatPage({ user }: { user: Session | null }) {
                   className="flex relative gap-2 max-w-xl w-full"
                 >
                   <textarea
+                    ref={searchInputRef}
                     value={input}
                     onChange={handleInputChange}
                     name="query"
-                    cols={2}
+                    rows={1}
                     placeholder="What are you looking for?"
-                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-purple-500/50 p-4 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white dark:placeholder-neutral-400 backdrop-blur-xl min-h-20 ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
+                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-purple-500/50 p-4 pr-14 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white dark:placeholder-neutral-400 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
                       }`}
                     disabled={isSearching}
                     //   keydown listener to submit form on enter
@@ -477,7 +586,7 @@ function ChatPage({ user }: { user: Session | null }) {
 
                   <button
                     type="submit"
-                    className="absolute top-4 right-4 rounded-lg bg-black text-white dark:bg-white dark:text-black p-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="absolute top-1/2 -translate-y-1/2 right-3 rounded-lg bg-black text-white dark:bg-white dark:text-black p-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     disabled={isSearching}
                   >
                     {isSearching ? (
@@ -513,6 +622,11 @@ function ChatPage({ user }: { user: Session | null }) {
                   />
                   <p className="text-center mt-1">Sign in with Google</p>
                 </button>
+              )}
+              {user && user.user && effectiveLocation && (
+                <p className="text-xs text-muted-foreground -mt-2">
+                  Near {effectiveLocation}
+                </p>
               )}
               {isSearching && (
                 <div className="w-full max-w-xl flex justify-start px-1">

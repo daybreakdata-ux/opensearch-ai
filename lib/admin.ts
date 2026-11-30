@@ -43,7 +43,7 @@ export interface AdminSettings {
 
 export const DEFAULT_SYSTEM_PROMPT = `You are a search assistant. Answer ONLY the user's current question, using the search results below. Give answers in markdown format. Do not mention the user's previous searches or topics unless they are directly relevant to answering this question.
 
-{{MEMORIES}}The search results are {{RESULTS}}`;
+{{LOCATION}}{{MEMORIES}}The search results are {{RESULTS}}`;
 
 export const DEFAULT_SETTINGS: AdminSettings = {
 	systemPrompt: DEFAULT_SYSTEM_PROMPT,
@@ -137,12 +137,21 @@ export function buildSystemPrompt(
 	settings: AdminSettings,
 	memories: string[],
 	resultsText: string,
+	location?: string | null,
 ): string {
 	const memoryBlock =
 		memories.length > 0
 			? `Relevant context from the user's own notes that relates directly to this question:\n${memories.join("\n\n")}\n\n`
 			: "";
+	const locationBlock = location
+		? `The user is searching from ${location}. When the results include locally relevant information (people, places, businesses, or services near the user), prioritize and highlight it.\n\n`
+		: "";
 	let prompt = settings.systemPrompt.replace("{{MEMORIES}}", memoryBlock);
+	if (prompt.includes("{{LOCATION}}")) {
+		prompt = prompt.replace("{{LOCATION}}", locationBlock);
+	} else if (locationBlock) {
+		prompt += `\n\n${locationBlock}`;
+	}
 	if (prompt.includes("{{RESULTS}}")) {
 		prompt = prompt.replace("{{RESULTS}}", resultsText);
 	} else {

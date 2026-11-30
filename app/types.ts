@@ -3,6 +3,8 @@ export interface BingResults {
   mixed: Mixed;
   type: string;
   web: Web;
+  /** Where the user is searching from (e.g. "Kokomo, Indiana"), when known. */
+  location?: string;
 }
 
 export interface Query {

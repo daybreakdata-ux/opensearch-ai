@@ -54,7 +54,11 @@ const namespaceFor = (email: string) =>
 	email.replace(/[^a-zA-Z0-9_:-]/g, "-");
 
 export const POST = async (request: Request): Promise<Response> => {
-	const body = (await request.json()) as { data: BingResults; input: string };
+	const body = (await request.json()) as {
+		data: BingResults;
+		input: string;
+		location?: string;
+	};
 
 	const user = await auth();
 
@@ -135,7 +139,12 @@ export const POST = async (request: Request): Promise<Response> => {
 	const messages: CoreMessage[] = [
 		{
 			role: "system",
-			content: buildSystemPrompt(settings, memories, resultsText),
+			content: buildSystemPrompt(
+				settings,
+				memories,
+				resultsText,
+				body.location ?? body.data.location ?? null,
+			),
 		},
 		{
 			role: "user",

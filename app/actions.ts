@@ -5,6 +5,7 @@ import { BingResults } from "./types";
 import { revalidatePath } from "next/cache";
 import { Supermemory } from "supermemory";
 import { getSettings } from "@/lib/admin";
+import { resolveLocation } from "@/lib/location";
 
 const supermemory = new Supermemory({
 	apiKey: process.env.SUPERMEMORY_API_KEY,
@@ -95,6 +96,7 @@ const toBingResults = (query: string, data: TavilyResponse): BingResults => {
 export const getSearchResultsFromMemory = async (
 	query: string,
 	user: Session | null,
+	locationOverride?: string | null,
 ): Promise<BingResults | null> => {
 	if (!query || !user?.user) return null;
 
@@ -103,6 +105,7 @@ export const getSearchResultsFromMemory = async (
 
 		// Save the query as a memory (v5: add a document to the user's
 		// namespace; extraction into memories happens asynchronously).
+		// The raw query is saved — never the location-appended one.
 		await supermemory.add(namespaceFor(user.user.email), {
 			content: query,
 		});
@@ -111,6 +114,17 @@ export const getSearchResultsFromMemory = async (
 	}
 
 	try {
+		// Location-aware search (Justin's request 2026-11-30): the user's
+		// location (manual override, else Vercel IP geolocation) is
+		// appended to the web search so local results surface, and it is
+		// returned with the results so the answer can prioritize it.
+		const location = await resolveLocation(locationOverride);
+		const city = location?.split(",")[0]?.trim() ?? "";
+		const searchQuery =
+			location && city && !query.toLowerCase().includes(city.toLowerCase())
+				? `${query}, ${location}`
+				: query;
+
 		// Search parameters come from the admin center (/admin); the
 		// defaults below are only the fallback when KV is not connected.
 		const settings = await getSettings();
@@ -121,7 +135,7 @@ export const getSearchResultsFromMemory = async (
 			},
 			body: JSON.stringify({
 				api_key: process.env.TAVILY_API_KEY,
-				query,
+				query: searchQuery,
 				max_results: settings.tavilyMaxResults,
 				search_depth: settings.tavilySearchDepth,
 				include_images: settings.tavilyIncludeImages,
@@ -134,7 +148,7 @@ export const getSearchResultsFromMemory = async (
 		}
 
 		const data = (await response.json()) as TavilyResponse;
-		return toBingResults(query, data);
+		return { ...toBingResults(query, data), location: location ?? undefined };
 	} catch (e) {
 		console.error("Error searching", e);
 		return null;

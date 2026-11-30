@@ -55,8 +55,11 @@ function Globe({ dark = false }: { dark?: boolean }) {
       dark: dark ? 1 : 0,
       diffuse: 1.2,
       mapSamples: 16000,
-      mapBrightness: dark ? 4 : 6,
-      baseColor: dark ? [0.16, 0.15, 0.22] : [1, 1, 1],
+      // The globe itself is white in both modes (Justin's correction
+      // 2026-11-30: white globe, not a white disc behind a dark globe).
+      // Markers/glow stay purple in dark mode so they read on white.
+      mapBrightness: 6,
+      baseColor: [1, 1, 1],
       markerColor: dark ? [0.65, 0.45, 1] : [0.1, 0.8, 1],
       glowColor: dark ? [0.55, 0.4, 1] : [1, 1, 1],
       markers: [
@@ -81,9 +84,7 @@ function Globe({ dark = false }: { dark?: boolean }) {
 
   return (
     <div
-      // In dark mode the globe sits on a white disc so the spinning globe
-      // reads against a bright background (Justin's request 2026-11-30).
-      className="relative overflow-hidden dark:bg-white dark:rounded-full"
+      className="relative overflow-hidden"
       style={{ width: size || '100vw', height: size || '100vw' }}
     >
       <canvas
