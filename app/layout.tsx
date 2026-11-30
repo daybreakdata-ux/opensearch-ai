@@ -10,17 +10,17 @@ const milling = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "OpenSearch",
+  title: "Orion",
   description:
-    "OpenSearch by Daybreak Digital — a personalised AI search engine that learns about you as you browse.",
+    "Orion by Daybreak Digital — a personalised AI search engine that learns about you as you browse.",
   icons: {
     icon: "/logo.png",
   },
   manifest: "/manifest.webmanifest",
   openGraph: {
-    title: "OpenSearch",
+    title: "Orion",
     description:
-      "OpenSearch by Daybreak Digital — a personalised AI search engine that learns about you as you browse.",
+      "Orion by Daybreak Digital — a personalised AI search engine that learns about you as you browse.",
     type: "website",
   },
 };
