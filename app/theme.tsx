@@ -25,11 +25,11 @@ function resolveInitialTheme(): Theme {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored === 'dark' || stored === 'light') return stored;
   } catch {
-    // localStorage unavailable — fall through to the browser default.
+    // localStorage unavailable — fall through to the default.
   }
-  return window.matchMedia('(prefers-color-scheme: dark)').matches
-    ? 'dark'
-    : 'light';
+  // Dark is the default (Justin's request 2026-11-30); the toggle still
+  // switches to light and that choice is remembered.
+  return 'dark';
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {

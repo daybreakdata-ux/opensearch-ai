@@ -81,7 +81,9 @@ function Globe({ dark = false }: { dark?: boolean }) {
 
   return (
     <div
-      className="relative overflow-hidden"
+      // In dark mode the globe sits on a white disc so the spinning globe
+      // reads against a bright background (Justin's request 2026-11-30).
+      className="relative overflow-hidden dark:bg-white dark:rounded-full"
       style={{ width: size || '100vw', height: size || '100vw' }}
     >
       <canvas

@@ -4,6 +4,7 @@ import { Session } from "next-auth";
 import { BingResults } from "./types";
 import { revalidatePath } from "next/cache";
 import { Supermemory } from "supermemory";
+import { getSettings } from "@/lib/admin";
 
 const supermemory = new Supermemory({
 	apiKey: process.env.SUPERMEMORY_API_KEY,
@@ -110,6 +111,9 @@ export const getSearchResultsFromMemory = async (
 	}
 
 	try {
+		// Search parameters come from the admin center (/admin); the
+		// defaults below are only the fallback when KV is not connected.
+		const settings = await getSettings();
 		const response = await fetch("https://api.tavily.com/search", {
 			method: "POST",
 			headers: {
@@ -118,9 +122,9 @@ export const getSearchResultsFromMemory = async (
 			body: JSON.stringify({
 				api_key: process.env.TAVILY_API_KEY,
 				query,
-				max_results: 10,
-				search_depth: "basic",
-				include_images: true,
+				max_results: settings.tavilyMaxResults,
+				search_depth: settings.tavilySearchDepth,
+				include_images: settings.tavilyIncludeImages,
 			}),
 		});
 

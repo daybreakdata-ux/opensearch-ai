@@ -29,8 +29,10 @@ import WebReferences from "@/components/web-references";
 import { getSearchResultsFromMemory } from './actions';
 
 // Replaces the old "Generating..." line: cycles through the real steps of a
-// search so it reads like thinking, not a spinner.
-const THINKING_STEPS = [
+// search so it reads like thinking, not a spinner. The steps are editable
+// in the admin center (/admin); this fetches them once and falls back to
+// the built-in list if that fails.
+const DEFAULT_THINKING_STEPS = [
   "Searching the web",
   "Checking your saved memories",
   "Reading the sources",
@@ -39,13 +41,26 @@ const THINKING_STEPS = [
 
 function ThinkingSteps() {
   const [step, setStep] = useState(0);
+  const [steps, setSteps] = useState<string[]>(DEFAULT_THINKING_STEPS);
+  useEffect(() => {
+    fetch("/api/admin/public-settings")
+      .then((r) =>
+        r.ok ? (r.json() as Promise<{ thinkingSteps?: unknown } | null>) : null,
+      )
+      .then((data) => {
+        if (Array.isArray(data?.thinkingSteps) && data.thinkingSteps.length > 0) {
+          setSteps(data.thinkingSteps.map(String));
+        }
+      })
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     const id = setInterval(
-      () => setStep((s) => (s + 1) % THINKING_STEPS.length),
+      () => setStep((s) => (s + 1) % steps.length),
       1600,
     );
     return () => clearInterval(id);
-  }, []);
+  }, [steps]);
   return (
     <div className="flex items-center gap-3 text-lg text-muted-foreground">
       <span className="flex gap-1.5">
@@ -53,7 +68,7 @@ function ThinkingSteps() {
         <span className="w-2 h-2 rounded-full bg-current animate-bounce [animation-delay:150ms]" />
         <span className="w-2 h-2 rounded-full bg-current animate-bounce [animation-delay:300ms]" />
       </span>
-      <span>{THINKING_STEPS[step]}…</span>
+      <span>{steps[step % steps.length]}…</span>
     </div>
   );
 }

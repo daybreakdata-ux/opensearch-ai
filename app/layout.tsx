@@ -33,11 +33,11 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* Set the color mode from the browser default (or a saved choice)
-            before first paint, so the page never flashes the wrong theme. */}
+        {/* Set the color mode (dark by default, or a saved choice) before
+            first paint, so the page never flashes the wrong theme. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('opensearch-theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark')}}catch(e){}})()`,
+            __html: `(function(){try{var t=localStorage.getItem('opensearch-theme');if(t==='dark'||!t){document.documentElement.classList.add('dark')}}catch(e){}})()`,
           }}
         />
       </head>

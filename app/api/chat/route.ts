@@ -3,6 +3,12 @@ import { auth } from "@/server/auth";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { CoreMessage, generateText, streamText } from "ai";
 import { Supermemory } from "supermemory";
+import {
+	buildSystemPrompt,
+	getSettings,
+	incrStat,
+	logAdminError,
+} from "@/lib/admin";
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -12,27 +18,25 @@ const supermemoryApiKey = process.env.SUPERMEMORY_API_KEY;
 // on gemini-3.5-flash) and older models get retired outright — on
 // 2026-11-30 the logs showed gemini-2.0-flash and gemini-2.5-flash-lite
 // both 404 with "no longer available", and Google's own error messages
-// named the replacements below. Try each in order: a 1-token probe call
-// finds a model that is actually answering right now, so the real stream
-// runs on a live model instead of retrying a dead one 3 times and wiping
-// the page. If Google retires another one, its 404 names the replacement.
-const MODEL_CANDIDATES = [
-	"gemini-3.8-flash",
-	"gemini-3.5-flash-lite",
-	"gemini-3.5-flash",
-];
-
+// named the replacements. Try each in order: a 1-token probe call finds a
+// model that is actually answering right now, so the real stream runs on
+// a live model instead of retrying a dead one 3 times and wiping the page.
+// If Google retires another one, its 404 names the replacement.
+// The candidate list and timeouts come from the admin center (/admin);
+// the defaults below are only the fallback when KV is not connected.
 const pickWorkingModel = async (
 	google: ReturnType<typeof createGoogleGenerativeAI>,
+	candidates: string[],
+	probeTimeoutMs: number,
 ): Promise<string | null> => {
-	for (const name of MODEL_CANDIDATES) {
+	for (const name of candidates) {
 		try {
 			await generateText({
 				model: google(name),
 				prompt: "ok",
 				maxTokens: 1,
 				maxRetries: 0,
-				abortSignal: AbortSignal.timeout(15000),
+				abortSignal: AbortSignal.timeout(probeTimeoutMs),
 			});
 			return name;
 		} catch (e) {
@@ -70,6 +74,9 @@ export const POST = async (request: Request): Promise<Response> => {
 		return new Response("User email is required", { status: 400 });
 	}
 
+	const settings = await getSettings();
+	await incrStat("searches");
+
 	const google = createGoogleGenerativeAI({
 		apiKey: googleApiKey,
 	});
@@ -85,53 +92,50 @@ export const POST = async (request: Request): Promise<Response> => {
 	// Relevance gate (Justin's 2026-11-30 feedback: old searches kept
 	// showing up in every new answer): v5's default threshold is 0.3,
 	// which recalls loosely related memories — past queries about other
-	// topics leaked into unrelated answers. 0.6 (the old v4 default)
-	// only returns memories genuinely about the current question, and
-	// the query is the question itself, not a "what do you know" probe.
+	// topics leaked into unrelated answers. The admin-center threshold
+	// (default 0.6, the old v4 default) only returns memories genuinely
+	// about the current question. The system prompt (also editable in the
+	// admin center) only includes a memory section when something
+	// relevant actually came back — otherwise the model answers only the
+	// current question from the current search results and never mentions
+	// previous searches.
 	// Memories are a bonus, not a blocker: if Supermemory is down or the
 	// search fails, answer from the web results instead of failing the
 	// whole chat (an uncaught throw here used to wipe the results view).
 	let memories: string[] = [];
-	try {
-		const memoriesResponse = await supermemory.search(
-			namespaceFor(user.user.email),
-			{
-				query: body.input,
-				searchMode: "memories",
-				threshold: 0.6,
-				limit: 3,
-			},
-		);
+	if (settings.memoryEnabled) {
+		try {
+			const memoriesResponse = await supermemory.search(
+				namespaceFor(user.user.email),
+				{
+					query: body.input,
+					searchMode: "memories",
+					threshold: settings.memoryThreshold,
+					limit: settings.memoryLimit,
+				},
+			);
 
-		memories = memoriesResponse.results.map(
-			(result) => result.memory ?? result.chunk ?? "No memory content",
-		);
-	} catch (e) {
-		console.error("Supermemory search failed, continuing without memories", e);
+			memories = memoriesResponse.results.map(
+				(result) => result.memory ?? result.chunk ?? "No memory content",
+			);
+		} catch (e) {
+			console.error("Supermemory search failed, continuing without memories", e);
+		}
 	}
 
 	console.log(memories);
 
-	// Only include a memory section when something relevant actually came
-	// back. The old prompt told the model to bring up the memories in
-	// every answer ("try to tell the user about this showing up!"), so
-	// previous searches got mentioned in every new search. Now the model
-	// answers only the current question from the current search results,
-	// and past topics stay out of it unless they directly answer it.
-	const memorySection =
-		memories.length > 0
-			? `Relevant context from the user's own notes that relates directly to this question:\n${memories.join("\n\n")}\n\n`
-			: "";
+	const resultsText = body.data.web.results
+		.map(
+			(result) =>
+				`${result.title}\n\n${result.description}\n\n${result.url}\n\n`,
+		)
+		.join(" ");
 
 	const messages: CoreMessage[] = [
 		{
 			role: "system",
-			content: `You are a search assistant. Answer ONLY the user's current question, using the search results below. Give answers in markdown format. Do not mention the user's previous searches or topics unless they are directly relevant to answering this question.\n\n${memorySection}The search results are ${body.data.web.results
-				.map(
-					(result) =>
-						`${result.title}\n\n${result.description}\n\n${result.url}\n\n`,
-				)
-				.join(" ")}`,
+			content: buildSystemPrompt(settings, memories, resultsText),
 		},
 		{
 			role: "user",
@@ -140,20 +144,27 @@ export const POST = async (request: Request): Promise<Response> => {
 	];
 
 	const stream = await (async () => {
-		const modelName = await pickWorkingModel(google);
+		const modelName = await pickWorkingModel(
+			google,
+			settings.modelCandidates,
+			settings.probeTimeoutMs,
+		);
 		if (!modelName) {
 			throw new Error("All Gemini models unavailable");
 		}
 		console.log(`Answering with ${modelName}`);
+		await incrStat("answers");
+		await incrStat(`model:${modelName}`);
 		return streamText({
 			model: google(modelName),
 			messages: messages,
 			// A stalled stream used to hang the function until Vercel killed
 			// it at 300 s; fail fast instead so the client can show an error.
-			abortSignal: AbortSignal.timeout(120000),
+			abortSignal: AbortSignal.timeout(settings.streamTimeoutMs),
 		});
 	})().catch((e) => {
 		console.error("Chat stream failed", e);
+		void logAdminError("chat", e instanceof Error ? e.message : String(e));
 		return null;
 	});
 
