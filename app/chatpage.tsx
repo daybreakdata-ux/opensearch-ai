@@ -112,6 +112,41 @@ function ChatPage({ user }: { user: Session | null }) {
   // composer; sending appends to the same chat, with the same sources.
   const [followUpInput, setFollowUpInput] = useState("");
   const [showFollowUp, setShowFollowUp] = useState(false);
+  // PWA install (Justin's 2026-11-30 request): the button shows only while
+  // the browser offers an install prompt and the app is not installed yet.
+  // Once installed it goes away — the prompt never fires for an installed
+  // app, and the appinstalled event plus the standalone check hide it too.
+  const [installPrompt, setInstallPrompt] = useState<any | null>(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+  useEffect(() => {
+    if (
+      window.matchMedia("(display-mode: standalone)").matches ||
+      (window.navigator as any).standalone === true
+    ) {
+      setIsInstalled(true);
+      return;
+    }
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+  const promptInstall = async () => {
+    if (!installPrompt) return;
+    const choice = await installPrompt.prompt();
+    if (choice?.outcome === "accepted") setIsInstalled(true);
+    setInstallPrompt(null);
+  };
   const effectiveLocation = locationOverride ?? autoLocation;
   const searchInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -536,6 +571,23 @@ function ChatPage({ user }: { user: Session | null }) {
                   </CredenzaContent>
                 </Credenza>
               )}
+              {/* Install button: only while the browser offers an install
+                  prompt and the app is not installed yet. Once installed
+                  it goes away. */}
+              {installPrompt && !isInstalled && (
+                <button
+                  type="button"
+                  onClick={promptInstall}
+                  className="flex items-center gap-1.5 rounded-full border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  Install app
+                </button>
+              )}
               {/* Hamburger menu (replaces the old "Saved memories" and
                   theme buttons in the header). No link to /admin anywhere. */}
               <div className="relative">
@@ -899,6 +951,20 @@ function ChatPage({ user }: { user: Session | null }) {
                     </>
                   )}
                 </div>
+              )}
+              {installPrompt && !isInstalled && (
+                <button
+                  type="button"
+                  onClick={promptInstall}
+                  className="flex items-center gap-2 rounded-full bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-sm shadow-lg"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  Install app
+                </button>
               )}
               {isSearching && (
                 <div className="w-full max-w-xl flex justify-start px-1">
