@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy — OpenSearch",
+  title: "Privacy Policy — Orion",
   description:
-    "Privacy policy for OpenSearch by Daybreak Digital — what the app collects and how it is used.",
+    "Privacy policy for Orion by Daybreak Digital — what the app collects and how it is used.",
 };
 
 export default function PrivacyPage() {
@@ -12,13 +12,13 @@ export default function PrivacyPage() {
       <div className="mx-auto max-w-2xl px-6 py-16">
         <h1 className="text-3xl font-bold text-neutral-900 dark:text-white">Privacy Policy</h1>
         <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-          OpenSearch by Daybreak Digital — last updated November 30, 2026.
+          Orion by Daybreak Digital — last updated November 30, 2026.
         </p>
 
         <section className="mt-10">
-          <h2 className="text-xl font-semibold text-neutral-900 dark:text-white">What OpenSearch is</h2>
+          <h2 className="text-xl font-semibold text-neutral-900 dark:text-white">What Orion is</h2>
           <p className="mt-2 leading-relaxed">
-            OpenSearch is a personalised AI search engine. You sign in with
+            Orion is a personalised AI search engine. You sign in with
             Google, ask questions, and it searches the web and answers using
             what it knows about you from your past conversations.
           </p>
@@ -48,7 +48,7 @@ export default function PrivacyPage() {
         <section className="mt-8">
           <h2 className="text-xl font-semibold text-neutral-900 dark:text-white">Third-party services</h2>
           <p className="mt-2 leading-relaxed">
-            OpenSearch uses a small number of services to work: Google for
+            Orion uses a small number of services to work: Google for
             sign-in, Tavily for web search, Google Gemini for AI answers, and
             Supermemory for storing memories. Your data is sent to those
             services only as needed to provide the features you use. Each has
@@ -97,7 +97,7 @@ export default function PrivacyPage() {
 
         <p className="mt-12 text-sm text-neutral-500 dark:text-neutral-500">
           <a className="underline" href="/">
-            Back to OpenSearch
+            Back to Orion
           </a>
         </p>
       </div>
