@@ -99,6 +99,14 @@ function ChatPage({ user }: { user: Session | null }) {
   const [autoLocation, setAutoLocation] = useState<string | null>(null);
   const [locationOverride, setLocationOverride] = useState<string | null>(null);
   const [locationInput, setLocationInput] = useState("");
+  // Precise location: set only from the device geolocation prompt (Auto in
+  // the triangle menu). While false, the location is approximate (IP or a
+  // typed place) and the triangle button shows beside "Near …".
+  const [locationPrecise, setLocationPrecise] = useState(false);
+  const [showLocationMenu, setShowLocationMenu] = useState(false);
+  const [locationMenuMode, setLocationMenuMode] = useState<"manual" | null>(null);
+  const [preciseManualInput, setPreciseManualInput] = useState("");
+  const [locationStatus, setLocationStatus] = useState<string | null>(null);
   const effectiveLocation = locationOverride ?? autoLocation;
   const searchInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -109,6 +117,9 @@ function ChatPage({ user }: { user: Session | null }) {
       if (saved) {
         setLocationOverride(saved);
         setLocationInput(saved);
+      }
+      if (localStorage.getItem("opensearch-location-precise") === "1") {
+        setLocationPrecise(true);
       }
     } catch {
       // Ignore storage failures.
@@ -133,11 +144,14 @@ function ChatPage({ user }: { user: Session | null }) {
     const value = locationInput.trim();
     if (value) {
       try {
+        // A typed place is approximate, never precise.
         localStorage.setItem("opensearch-location", value);
+        localStorage.removeItem("opensearch-location-precise");
       } catch {
         // Ignore storage failures.
       }
       setLocationOverride(value);
+      setLocationPrecise(false);
     }
     setMenuOpen(false);
   };
@@ -145,12 +159,80 @@ function ChatPage({ user }: { user: Session | null }) {
   const clearLocation = () => {
     try {
       localStorage.removeItem("opensearch-location");
+      localStorage.removeItem("opensearch-location-precise");
     } catch {
       // Ignore storage failures.
     }
     setLocationOverride(null);
     setLocationInput("");
+    setLocationPrecise(false);
     setMenuOpen(false);
+  };
+
+  // Precise location, Auto: asks the browser for the device position
+  // (optional permission — denying it just keeps the approximate location)
+  // and reverse-geocodes it to a "City, State, Country" label.
+  const handleAutoLocation = () => {
+    setLocationStatus(null);
+    if (!("geolocation" in navigator)) {
+      setLocationStatus("This browser does not support precise location.");
+      return;
+    }
+    setLocationStatus("Getting your precise location…");
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const r = await fetch(
+            `/api/location/reverse?lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`,
+          );
+          if (!r.ok) throw new Error("lookup failed");
+          const data = (await r.json()) as { location?: string };
+          if (!data.location) throw new Error("no label");
+          try {
+            localStorage.setItem("opensearch-location", data.location);
+            localStorage.setItem("opensearch-location-precise", "1");
+          } catch {
+            // Ignore storage failures.
+          }
+          setLocationOverride(data.location);
+          setLocationPrecise(true);
+          setShowLocationMenu(false);
+          setLocationMenuMode(null);
+          setLocationStatus(null);
+        } catch {
+          setLocationStatus(
+            "Could not look up that spot — the approximate location is still being used.",
+          );
+        }
+      },
+      (err) => {
+        setLocationStatus(
+          err.code === 1
+            ? "Location access denied — the approximate location is still being used."
+            : "Could not get your precise location — try again.",
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+    );
+  };
+
+  // Precise location, Manual: type a place. A typed place is approximate,
+  // so the triangle stays so Auto is still one tap away.
+  const savePreciseManual = () => {
+    const value = preciseManualInput.trim();
+    if (!value) return;
+    try {
+      localStorage.setItem("opensearch-location", value);
+      localStorage.removeItem("opensearch-location-precise");
+    } catch {
+      // Ignore storage failures.
+    }
+    setLocationOverride(value);
+    setLocationPrecise(false);
+    setPreciseManualInput("");
+    setLocationMenuMode(null);
+    setShowLocationMenu(false);
+    setLocationStatus(null);
   };
 
   // React Query hooks
@@ -633,9 +715,103 @@ function ChatPage({ user }: { user: Session | null }) {
                 </button>
               )}
               {user && user.user && effectiveLocation && (
-                <p className="text-xs text-muted-foreground -mt-2">
-                  Near {effectiveLocation}
-                </p>
+                <div className="relative -mt-2">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      Near {effectiveLocation}
+                    </p>
+                    {/* The triangle shows only while the location is
+                        approximate — once it is precise there is nothing
+                        left to pinpoint. */}
+                    {!locationPrecise && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocationStatus(null);
+                          setLocationMenuMode(null);
+                          setShowLocationMenu((v) => !v);
+                        }}
+                        aria-label="Use precise location"
+                        title="Use precise location"
+                        className="text-muted-foreground hover:text-foreground p-0.5"
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71L12 2z" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                  {showLocationMenu && !locationPrecise && (
+                    <>
+                      <button
+                        aria-hidden="true"
+                        tabIndex={-1}
+                        onClick={() => setShowLocationMenu(false)}
+                        className="fixed inset-0 z-20 cursor-default"
+                      />
+                      <div className="absolute left-0 top-full mt-2 z-30 w-64 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-3 flex flex-col gap-2">
+                        <p className="text-xs font-semibold">
+                          Precise location
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Your current location is approximate. Permission is
+                          optional — saying no just keeps the approximate one.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleAutoLocation}
+                          className="rounded-md bg-black text-white dark:bg-white dark:text-black px-3 py-2 text-sm text-left"
+                        >
+                          Auto — use my device location
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLocationMenuMode((m) =>
+                              m === "manual" ? null : "manual",
+                            )
+                          }
+                          className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-sm text-left"
+                        >
+                          Manual — type a place
+                        </button>
+                        {locationMenuMode === "manual" && (
+                          <div className="flex flex-col gap-2">
+                            <input
+                              value={preciseManualInput}
+                              onChange={(e) =>
+                                setPreciseManualInput(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") savePreciseManual();
+                              }}
+                              placeholder="City, State or ZIP"
+                              className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent p-2 text-sm w-full"
+                            />
+                            <button
+                              type="button"
+                              onClick={savePreciseManual}
+                              className="rounded-md bg-black text-white dark:bg-white dark:text-black px-3 py-1.5 text-sm"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        )}
+                        {locationStatus && (
+                          <p className="text-xs text-muted-foreground">
+                            {locationStatus}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
               )}
               {isSearching && (
                 <div className="w-full max-w-xl flex justify-start px-1">
