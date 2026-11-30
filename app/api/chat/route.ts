@@ -9,13 +9,17 @@ const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 const supermemoryApiKey = process.env.SUPERMEMORY_API_KEY;
 
 // Gemini models fail with 503 "high demand" under load (seen 2026-11-30
-// on gemini-3.5-flash). Try each in order: a 1-token probe call finds a
-// model that is actually answering right now, so the real stream runs on
-// a live model instead of retrying a dead one 3 times and wiping the page.
+// on gemini-3.5-flash) and older models get retired outright — on
+// 2026-11-30 the logs showed gemini-2.0-flash and gemini-2.5-flash-lite
+// both 404 with "no longer available", and Google's own error messages
+// named the replacements below. Try each in order: a 1-token probe call
+// finds a model that is actually answering right now, so the real stream
+// runs on a live model instead of retrying a dead one 3 times and wiping
+// the page. If Google retires another one, its 404 names the replacement.
 const MODEL_CANDIDATES = [
+	"gemini-3.8-flash",
+	"gemini-3.5-flash-lite",
 	"gemini-3.5-flash",
-	"gemini-2.0-flash",
-	"gemini-2.5-flash-lite",
 ];
 
 const pickWorkingModel = async (

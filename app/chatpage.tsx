@@ -176,7 +176,7 @@ function ChatPage({ user }: { user: Session | null }) {
         <Blobs dark={isDark} />
       </div>
       <main className="min-h-screen flex flex-col items-center p-8  md:pt-16 md:px-16">
-        <div className="z-10 max-w-5xl w-full items-center justify-between text-sm lg:flex">
+        <div className="sticky top-0 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex bg-white/80 dark:bg-neutral-950/80 backdrop-blur-md py-2">
           <div className="flex gap-4 w-full flex-row items-center justify-between">
             {
               searchResultsData ? (
