@@ -33,9 +33,9 @@ import { getSearchResultsFromMemory } from './actions';
 // answer. The steps are editable in the admin center (/admin); this
 // fetches them once and falls back to the built-in list if that fails.
 const DEFAULT_THINKING_STEPS = [
-  "Searching the web",
-  "Checking your saved memories",
-  "Writing the answer",
+  "Searching the web for the best sources",
+  "Checking what I remember",
+  "Writing your answer",
 ];
 
 function ThinkingSteps({ stage = 0 }: { stage?: number }) {
@@ -58,9 +58,9 @@ function ThinkingSteps({ stage = 0 }: { stage?: number }) {
   return (
     <div className="flex items-center gap-3 text-lg text-muted-foreground">
       <span className="flex gap-1.5">
-        <span className="w-2 h-2 rounded-full bg-current animate-bounce" />
-        <span className="w-2 h-2 rounded-full bg-current animate-bounce [animation-delay:150ms]" />
-        <span className="w-2 h-2 rounded-full bg-current animate-bounce [animation-delay:300ms]" />
+        <span className="w-2 h-2 rounded-full bg-[#22D3EE] animate-thinking-dot" />
+        <span className="w-2 h-2 rounded-full bg-[#22D3EE] animate-thinking-dot [animation-delay:200ms]" />
+        <span className="w-2 h-2 rounded-full bg-[#22D3EE] animate-thinking-dot [animation-delay:400ms]" />
       </span>
       <span>{label}…</span>
     </div>
@@ -80,6 +80,23 @@ function ChatPage({ user }: { user: Session | null }) {
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  // Recent searches now live in a dropdown under the search bar (Justin's
+  // 2026-11-30 request) instead of chips under it. It opens when the
+  // search bar is focused and closes shortly after it loses focus, so
+  // tapping a row still lands before the dropdown disappears.
+  const [showRecent, setShowRecent] = useState(false);
+  const recentCloseTimer = useRef<number | null>(null);
+  const openRecent = () => {
+    if (recentCloseTimer.current) window.clearTimeout(recentCloseTimer.current);
+    setShowRecent(true);
+  };
+  const closeRecentSoon = () => {
+    if (recentCloseTimer.current) window.clearTimeout(recentCloseTimer.current);
+    recentCloseTimer.current = window.setTimeout(
+      () => setShowRecent(false),
+      200,
+    );
+  };
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     setVoiceSupported(
@@ -100,6 +117,18 @@ function ChatPage({ user }: { user: Session | null }) {
       }
     } catch {
       // corrupted entry — start fresh
+    }
+    try {
+      const savedSize = localStorage.getItem("orion-text-size");
+      if (
+        savedSize === "small" ||
+        savedSize === "medium" ||
+        savedSize === "large"
+      ) {
+        setTextSize(savedSize);
+      }
+    } catch {
+      // storage unavailable — keep the default size
     }
   }, []);
 
@@ -131,6 +160,28 @@ function ChatPage({ user }: { user: Session | null }) {
   // Header menu + location. The menu replaces the old "Saved memories" and
   // theme buttons in the header; the memories modal is opened from it.
   const [menuOpen, setMenuOpen] = useState(false);
+  // Sources area is collapsible (Justin's 2026-11-30 request). Open by
+  // default so nothing changes until he taps the "Sources" header.
+  const [sourcesOpen, setSourcesOpen] = useState(true);
+  // Text size for the answer (Justin's 2026-11-30 request): small /
+  // medium / large, picked in the menu and saved on the device.
+  const [textSize, setTextSize] = useState<"small" | "medium" | "large">("medium");
+  const setAndSaveTextSize = (size: "small" | "medium" | "large") => {
+    setTextSize(size);
+    try {
+      localStorage.setItem("orion-text-size", size);
+    } catch {
+      // storage unavailable — the choice just doesn't persist
+    }
+  };
+  // Prose size for the answer text, one step down/up from the default on
+  // both phone and desktop.
+  const proseSizeClass =
+    textSize === "small"
+      ? "prose-sm dark:prose-invert lg:prose-base"
+      : textSize === "large"
+        ? "prose-lg dark:prose-invert lg:prose-2xl"
+        : "prose dark:prose-invert lg:prose-xl";
   const [autoLocation, setAutoLocation] = useState<string | null>(null);
   const [locationOverride, setLocationOverride] = useState<string | null>(null);
   const [locationInput, setLocationInput] = useState("");
@@ -789,6 +840,31 @@ function ChatPage({ user }: { user: Session | null }) {
                       >
                         {isDark ? 'Switch to light mode' : 'Switch to dark mode'}
                       </button>
+                      {/* Text size for the answer (Justin's 2026-11-30
+                          request): small / medium / large, saved on the
+                          device. The menu stays open so he can try each. */}
+                      <div className="border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex flex-col gap-2">
+                        <p className="text-xs font-semibold text-muted-foreground">
+                          Text size
+                        </p>
+                        <div className="flex gap-2">
+                          {(["small", "medium", "large"] as const).map(
+                            (size) => (
+                              <button
+                                key={size}
+                                onClick={() => setAndSaveTextSize(size)}
+                                className={
+                                  textSize === size
+                                    ? "rounded-md bg-black text-white dark:bg-white dark:text-black px-3 py-1.5 text-sm capitalize"
+                                    : "rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm capitalize"
+                                }
+                              >
+                                {size}
+                              </button>
+                            ),
+                          )}
+                        </div>
+                      </div>
                       <div className="border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex flex-col gap-2">
                         <p className="text-xs font-semibold text-muted-foreground">
                           Location{effectiveLocation ? `: ${effectiveLocation}` : ''}
@@ -862,7 +938,7 @@ function ChatPage({ user }: { user: Session | null }) {
                       </div>
                     ) : (
                       <div>
-                        <div className="prose dark:prose-invert lg:prose-xl" key={message.id}>
+                        <div className={proseSizeClass} key={message.id}>
                           <Markdown>{message.content}</Markdown>
                         </div>
 
@@ -996,8 +1072,34 @@ function ChatPage({ user }: { user: Session | null }) {
                   once wiped the whole page blank because they lived inside
                   the messages — they stay outside them. */}
               <div className="w-full max-w-3xl max-md:shrink-0 max-md:pb-4">
-                <p className="text-sm font-semibold text-muted-foreground mb-2">Sources</p>
-                <WebReferences searchResults={searchResultsData} />
+                <button
+                  type="button"
+                  onClick={() => setSourcesOpen((o) => !o)}
+                  aria-expanded={sourcesOpen}
+                  className="flex items-center gap-2 text-sm font-semibold text-muted-foreground mb-2"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className={`transition-transform ${sourcesOpen ? "rotate-180" : ""}`}
+                  >
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                  Sources
+                  {searchResultsData.web?.results?.length
+                    ? ` (${searchResultsData.web.results.length})`
+                    : ""}
+                </button>
+                {sourcesOpen && (
+                  <WebReferences searchResults={searchResultsData} />
+                )}
               </div>
             </div>
           ) : (
@@ -1020,6 +1122,8 @@ function ChatPage({ user }: { user: Session | null }) {
                     ref={searchInputRef}
                     value={input}
                     onChange={handleInputChange}
+                    onFocus={openRecent}
+                    onBlur={closeRecentSoon}
                     name="query"
                     rows={1}
                     placeholder="What would you like to know?"
@@ -1090,6 +1194,34 @@ function ChatPage({ user }: { user: Session | null }) {
                       </svg>
                     )}
                   </button>
+
+                  {/* Recent searches dropdown: appears when the search bar
+                      is focused (Justin's 2026-11-30 request). Tap a row
+                      to run that search again. */}
+                  {showRecent && !isSearching && recentSearches.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg overflow-hidden">
+                      <p className="px-4 pt-3 pb-1 text-xs font-semibold text-muted-foreground">
+                        Recent searches
+                      </p>
+                      {recentSearches.map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => {
+                            if (recentCloseTimer.current) {
+                              window.clearTimeout(recentCloseTimer.current);
+                            }
+                            setShowRecent(false);
+                            setInput(q);
+                            fetchSearch(q);
+                          }}
+                          className="w-full text-left px-4 py-2.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 truncate"
+                        >
+                          {q}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </form>
               ) : (
                 <button
@@ -1104,26 +1236,6 @@ function ChatPage({ user }: { user: Session | null }) {
                   />
                   <p className="text-center mt-1">Sign in with Google</p>
                 </button>
-              )}
-              {/* Recent searches: tap one to run it again (Justin's
-                  2026-11-30 request). Stored on the device only, newest
-                  first, capped at 6. Hidden while a search is running. */}
-              {!isSearching && recentSearches.length > 0 && (
-                <div className="flex flex-wrap gap-2 max-w-xl w-full justify-center px-1">
-                  {recentSearches.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => {
-                        setInput(q);
-                        fetchSearch(q);
-                      }}
-                      className="rounded-full border border-neutral-300 dark:border-neutral-600 bg-white/50 dark:bg-white/10 px-3 py-1.5 text-sm text-neutral-700 dark:text-neutral-200"
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
               )}
               {isSearching && (
                 <div className="w-full max-w-xl flex justify-start px-1">
