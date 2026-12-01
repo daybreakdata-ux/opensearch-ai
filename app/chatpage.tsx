@@ -144,6 +144,11 @@ function ChatPage({ user }: { user: Session | null }) {
     if (choice?.outcome === "accepted") setIsInstalled(true);
     setInstallPrompt(null);
   };
+  // Follow-up questions about the current topic (Justin's 2026-11-30
+  // request): a button at the bottom-right of the answer area opens a
+  // composer; sending appends to the same chat, with the same sources.
+  const [followUpInput, setFollowUpInput] = useState("");
+  const [showFollowUp, setShowFollowUp] = useState(false);
   const effectiveLocation = locationOverride ?? autoLocation;
   const searchInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -270,6 +275,26 @@ function ChatPage({ user }: { user: Session | null }) {
     setLocationMenuMode(null);
     setShowLocationMenu(false);
     setLocationStatus(null);
+  };
+
+  // Follow-up: append the question to the same chat, with the same search
+  // results as context, so the model answers about the current topic.
+  const submitFollowUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = followUpInput.trim();
+    if (!q || !searchResultsData || isChatLoading) return;
+    setFollowUpInput("");
+    await append(
+      { role: "user", content: q },
+      {
+        body: {
+          data: searchResultsData,
+          input: q,
+          location:
+            searchResultsData.location ?? effectiveLocation ?? undefined,
+        },
+      },
+    );
   };
 
   // React Query hooks
@@ -689,6 +714,52 @@ function ChatPage({ user }: { user: Session | null }) {
                 </div>
               )}
 
+              {/* Follow-up button: sticks to the bottom-right of the answer
+                  area while it scrolls, and opens a composer to ask more
+                  about the current topic. */}
+              <div className="mt-auto sticky bottom-3 flex flex-col items-end gap-2">
+                {showFollowUp && (
+                  <form
+                    onSubmit={submitFollowUp}
+                    className="w-full max-w-md flex gap-2 items-end"
+                  >
+                    <textarea
+                      value={followUpInput}
+                      onChange={(e) => setFollowUpInput(e.target.value)}
+                      rows={1}
+                      placeholder="Ask a follow-up…"
+                      className="rounded-xl border border-blue-500/50 dark:border-purple-500/50 p-3 bg-white bg-opacity-80 dark:bg-neutral-900 dark:bg-opacity-90 backdrop-blur-xl text-sm w-full resize-none"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) submitFollowUp(e);
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={isChatLoading || !followUpInput.trim()}
+                      className="rounded-lg bg-black text-white dark:bg-white dark:text-black px-3 py-2 text-sm disabled:opacity-50 shrink-0"
+                    >
+                      Send
+                    </button>
+                  </form>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowFollowUp((v) => !v)}
+                  className="rounded-full bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-sm shadow-lg flex items-center gap-2"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" />
+                  </svg>
+                  Follow up
+                </button>
+              </div>
+
               </div>
               {/* Sources: pinned to the bottom on mobile (the answer scrolls
                   above them); below the answer on desktop. A failed chat
@@ -718,7 +789,7 @@ function ChatPage({ user }: { user: Session | null }) {
                     onChange={handleInputChange}
                     name="query"
                     rows={1}
-                    placeholder="What are you looking for?"
+                    placeholder="What would you like to know?"
                     className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-purple-500/50 p-4 pr-14 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white dark:placeholder-neutral-400 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
                       }`}
                     disabled={isSearching}
