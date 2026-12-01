@@ -54,7 +54,12 @@ export const DEFAULT_SETTINGS: AdminSettings = {
 	memoryThreshold: 0.6,
 	memoryLimit: 3,
 	tavilyMaxResults: 10,
-	tavilySearchDepth: "basic",
+	// "advanced" (not "basic"): basic search is broad and loose — it
+	// returned other people who share a first name instead of the person
+	// searched (Justin's 2026-11-30 report: "Justin kernel" came back as
+	// Justin Grant / Justin Ekstrom / Justin Kent Clouser). Advanced is
+	// more thorough and ranks results that match the whole query higher.
+	tavilySearchDepth: "advanced",
 	tavilyIncludeImages: true,
 	thinkingSteps: [
 		"Searching the web",
