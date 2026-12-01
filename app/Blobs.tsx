@@ -9,8 +9,13 @@ const generateRandomKeyframes = (name: string) => {
   // blob's centre sat 250px down-and-right of its point and the whole
   // gradient heavily favoured the bottom-right of the screen
   // (Justin's 2026-12-01 report).
+  // The points stay in the CENTRAL part of the screen (x 20-80vw, y
+  // 30-70vh) so the blobs overlap and flow together like lava instead
+  // of drifting to opposite corners and separating into four distinct
+  // balls (Justin's 2026-12-01 request — he wants a smooth flow of
+  // colour, not separate balls and not one big uniform blob).
   const randomPoint = () =>
-    `calc(${Math.random() * 100}vw - 100px), calc(${Math.random() * 100}vh - 100px)`;
+    `calc(${(20 + Math.random() * 60).toFixed(1)}vw - 100px), calc(${(30 + Math.random() * 40).toFixed(1)}vh - 100px)`;
 
   const startEndPosition = randomPoint();
   const midPosition1 = randomPoint();
@@ -70,24 +75,28 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
   }, []);
 
   // The blob's starting spot is a random point too, centred the same
-  // way (see generateRandomKeyframes).
+  // way (see generateRandomKeyframes) — also kept central so the flow
+  // starts connected, not as separate balls.
   const randomPosition = () =>
-    `calc(${Math.random() * 100}vw - 100px), calc(${Math.random() * 100}vh - 100px)`;
+    `calc(${(20 + Math.random() * 60).toFixed(1)}vw - 100px), calc(${(30 + Math.random() * 40).toFixed(1)}vh - 100px)`;
 
-  // Only FOUR blobs now (Justin's 2026-12-01 request — "less blob in
-  // general"). Seven blobs at 240px still dominated the whole
-  // background. Four small blobs drifting very slowly is ambient, not
-  // a rave. Each mode gets four DISTINCT colours, so the gradient
-  // reads as separate hues instead of one wash.
-  // Dark mode: cyan (brand), deep blue, emerald green, indigo — four
-  // distinct hues, not all the same shade of cyan (his 2026-12-01
-  // report — too much of the dark gradient was one cyan).
+  // Only FOUR blobs (Justin's 2026-12-01 request — "less blob in
+  // general"). Four small blobs is a good amount; the problem was never
+  // the count, it was that they separated into distinct balls instead
+  // of flowing together.
+  // Dark mode: the CYAN colours are BACK (Justin's 2026-12-01
+  // correction — he did NOT ask for the colours to change, he asked
+  // to not have one large cyan blob). These are the cyan-forward
+  // shades he liked — cyan, cyan, a greener teal, deep blue — all one
+  // family, so the four blobs blend into a smooth cyan flow like
+  // lava instead of reading as four different-coloured balls. The
+  // fix for "one large cyan blob" is the flow (they overlap and
+  // morph), not new colours.
   // Light mode: deep, rich colours like dark mode (his 2026-12-01
-  // request). The pastels were "incredibly pasty and girly" — no
-  // pink, no light purple, no pastels at all. These are the deep
+  // request). No pink, no light purple, no pastels at all — the deep
   // 700/800 shades: deep blue, deep teal, deep cyan, deep indigo.
   const palette = dark
-    ? ['#22D3EE', '#1E40AF', '#059669', '#4338CA']
+    ? ['#22D3EE', '#06B6D4', '#2DD4BF', '#1E40AF']
     : ['#1E40AF', '#0F766E', '#0891B2', '#3730A3'];
   const blend = dark ? 'mix-blend-screen' : 'mix-blend-color';
 
@@ -104,11 +113,12 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
           color={color}
           className={`w-[200px] h-[200px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
           animationName={`animateBlob${(i % 5) + 1}`}
-          // SLOW and ambient (Justin's 2026-12-01 request — "slow and
-          // ambient, not like a rave of lights"). A full drift cycle
-          // takes 60–105 seconds now, not 12–30. The blobs barely
-          // move; they breathe.
-          duration={`${60 + i * 15}s`}
+          // Slow and ambient, but not too slow (Justin's 2026-12-01
+          // correction — the 60-105s drift was ironically too slow, it
+          // needs sped up a little; the original 12-30s was a rave).
+          // A full cycle takes 35-59 seconds now: calm, visible flow,
+          // not a rave and not frozen.
+          duration={`${35 + i * 8}s`}
           initialPosition={randomPosition()}
           // 0.6, not 1: at full opacity the blobs covered the whole
           // screen and the dark background never showed (Justin's
