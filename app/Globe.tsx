@@ -1,19 +1,21 @@
 'use client'
 
 import createGlobe from 'cobe';
-import logo from './assets/logo.svg';
-import Image from 'next/image';
 
 import React, { useEffect, useRef, useState } from 'react';
 
-// The globe is sized from the viewport, not the layout around it:
-// at least a full screen width in portrait, capped by viewport height
-// in landscape and by 720px on desktop.
+// The globe is sized from the viewport, not the layout around it.
+// It is deliberately SMALL now — about two-thirds of the screen width
+// in portrait, capped by viewport height in landscape and by 460px on
+// desktop. It used to be a full screen width (capped at 720px) and it
+// dominated the home page like a sore thumb (Justin's 2026-12-01
+// request — "make it look awesome"). A smaller globe is an accent;
+// the gradient is the star.
 function viewportGlobeSize() {
   if (typeof window === 'undefined') return 0;
   return Math.max(
-    200,
-    Math.min(window.innerWidth, window.innerHeight * 0.92, 720),
+    160,
+    Math.min(window.innerWidth * 0.66, window.innerHeight * 0.52, 460),
   );
 }
 
@@ -57,41 +59,45 @@ function Globe({ dark = false }: { dark?: boolean }) {
       dark: dark ? 1 : 0,
       diffuse: 1.2,
       mapSamples: 16000,
-      // WIREFRAME globe (Justin's 2026-12-01 request — the solid globe
-      // looked too much like a sticker). How cobe renders it: the colour
-      // is baseColor * W, where W is bright on the land dots and dim on
-      // the ocean when cobe `dark` is 1, and the other way round when it
-      // is 0. So:
-      // - Dark mode: cobe dark=1, base white. The ocean sits at ~0.1
-      //   grey (nearly the page background — no visible fill) and the
-      //   land dots render bright white; the glow is white, so the
-      //   outline/ring is white too. White dots + white ring, no fill.
-      //   Opacity 1 — the wireframe is crisp on the near-black bg.
-      // - Light mode: the opposite — cobe dark=0, base white. The ocean
-      //   is bright white and the land dots render dark; the glow and
-      //   markers are black. BUT a white sphere does not blend into the
-      //   colourful pastel gradient the way a dark sphere blends into
-      //   the near-black dark background — it reads as a solid white
-      //   sticker (Justin's 2026-12-01 screenshot). So light mode runs
-      //   at opacity 0.3: cobe scales the whole globe (sphere + dots)
-      //   by (1+opacity)/2, so the sphere turns semi-transparent and
-      //   the gradient shows through it, while the black outline halo
-      //   is added at full strength and stays crisp. The dots get
-      //   fainter too, which is the trade-off — they stay dark grey
-      //   and readable.
+      // The globe is a SMALL, delicate wireframe accent now (Justin's
+      // 2026-12-01 request — it "stuck out like a sore thumb" on both
+      // pages). Two things made it dominate: it was full screen width,
+      // and it rendered as a big solid ball, because the sphere covers
+      // the gradient. Fixes: the size is ~2/3 of the screen width (see
+      // viewportGlobeSize), and the opacity is low in both modes so the
+      // sphere turns semi-transparent and the gradient shows through
+      // it. The ring is a muted cyan/slate, not a blazing white or
+      // harsh black halo — cobe adds the halo at full strength
+      // regardless of opacity, so the glow colour itself has to be
+      // soft. How cobe renders it (read the source,
+      // node_modules/cobe/dist/index.esm.js): colour = baseColor * W,
+      // where W is bright on the land dots and dim on the ocean when
+      // cobe `dark` is 1, and the reverse when 0; the whole globe is
+      // scaled by (1+opacity)/2.
+      // - Dark mode: cobe dark=1, base white, opacity 0.2. The ocean
+      //   sits at ~0.06 grey and the disc is 60% transparent, so it
+      //   reads as a soft dark wash over the gradient, not a black
+      //   ball; the land dots render at ~60% white and the ring is a
+      //   muted teal-cyan.
+      // - Light mode: cobe dark=0, base white, opacity 0.3. The ocean
+      //   is white at 65% alpha so the pastel gradient shows through
+      //   it; the land dots render dark grey and the ring is a muted
+      //   slate-cyan, softer than black.
       // This REPLACES the 2026-12-01 globe swap (which inverted the
       // cobe dark flag) — the wireframe sets each mode explicitly.
+      // The centre logo is GONE (Justin's 2026-12-01 request — it
+      // looked silly in the middle of the globe).
       mapBrightness: 6,
       baseColor: [1, 1, 1],
-      markerColor: dark ? [1, 1, 1] : [0, 0, 0],
-      glowColor: dark ? [1, 1, 1] : [0, 0, 0],
+      markerColor: dark ? [0.12, 0.55, 0.65] : [0.35, 0.5, 0.6],
+      glowColor: dark ? [0.12, 0.55, 0.65] : [0.35, 0.5, 0.6],
       markers: [
         // longitude latitude
         { location: [37.7595, -122.4367], size: 0.03 },
         { location: [40.7128, -74.006], size: 0.1 },
       ],
       scale: 1,
-      opacity: dark ? 1 : 0.3,
+      opacity: dark ? 0.2 : 0.3,
       onRender: (state) => {
         // Called on every animation frame.
         // `state` will be an empty object, return updated params.
@@ -118,20 +124,6 @@ function Globe({ dark = false }: { dark?: boolean }) {
           aspectRatio: 1,
         }}
       />
-      {/* The cyan Orion mark sits in the centre of the globe, ON TOP of
-          the canvas — not behind it (Justin's 2026-12-01 request). The
-          globe spins underneath, so the continents revolve around the
-          mark. It is 20% of the globe's width (the container keeps the
-          mark's 37:30 aspect ratio), ignores pointer events so it never
-          blocks the globe, and sits above the canvas (z-10).
-          Uses next/image, not a plain <img>: the logo.svg import is a
-          StaticImageData object, and a plain <img src={logo}> rendered
-          a broken-image icon (Justin's 2026-12-01 screenshot) —
-          next/image is what the header already uses for this same
-          import, and it resolves the object to its URL. */}
-      <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 aspect-[37/30] w-[20%] -translate-x-1/2 -translate-y-1/2">
-        <Image src={logo} alt="Orion" fill className="object-contain" priority />
-      </div>
     </div>
   );
 }
