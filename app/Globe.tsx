@@ -58,11 +58,12 @@ function Globe({ dark = false }: { dark?: boolean }) {
       // The globe itself is white in both modes (Justin's correction
       // 2026-11-30: white globe, not a white disc behind a dark globe).
       // The glow around it is white too (his 2026-11-30 request — the
-      // purple glow had to go); only the markers stay purple in dark
-      // mode so they read on white.
+      // purple glow had to go); the markers are cyan in both modes now
+      // (his 2026-12-01 request — more cyan in dark mode), and cyan
+      // reads on white.
       mapBrightness: 6,
       baseColor: [1, 1, 1],
-      markerColor: dark ? [0.65, 0.45, 1] : [0.1, 0.8, 1],
+      markerColor: dark ? [0.13, 0.83, 0.93] : [0.1, 0.8, 1],
       glowColor: [1, 1, 1],
       markers: [
         // longitude latitude
