@@ -37,7 +37,13 @@ const Blob: React.FC<{
 }> = ({ color, className, animationName, duration, initialPosition, settled, edgePosition, edgeAxis, driftDuration, fadeDuration, fadeDelay }) => {
   return (
     <div
-      className={`blob ${className}`}
+      // All blobs share one origin (absolute, top-left of this inset-0
+      // container) so `translate(edgePosition)` positions each one from
+      // the same point. Before this, the blobs sat in normal flow and
+      // stacked 500px apart, so the edge offsets landed most of them far
+      // below the screen and only one or two showed up, bunched in a
+      // corner (Justin's 2026-11-30 screenshot).
+      className={`blob absolute left-0 top-0 ${className}`}
       style={
         settled
           ? {
@@ -64,7 +70,9 @@ const Blob: React.FC<{
 };
 
 // Where each blob rests when settled: around the perimeter, half off-screen,
-// so they read as a glow around the edge with a clear middle.
+// so they read as a glow around the edge with a clear middle. These are
+// offsets from the shared top-left origin (each blob is absolutely
+// positioned at 0,0), so they spread around the whole perimeter.
 const EDGE_POSITIONS = [
   "50vw, -25vh", // top
   "90vw, 20vh", // right, upper
@@ -132,7 +140,7 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
   const blend = dark ? 'mix-blend-screen' : 'mix-blend-color';
 
   return (
-    <div className="absolute w-full border overflow-hidden -z-10">
+    <div className="absolute inset-0 overflow-hidden -z-10">
       {palette.map((color, i) => (
         <Blob
           key={color}
