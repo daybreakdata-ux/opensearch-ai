@@ -4,13 +4,13 @@ import React, { useEffect } from 'react';
 
 const generateRandomKeyframes = (name: string) => {
   // Each stop is a random point on the screen, and the blob is CENTERED
-  // on it (the -170px is half the 340px blob). Before this fix the
+  // on it (the -120px is half the 240px blob). Before this fix the
   // translate put the blob's top-left corner on the point, so every
   // blob's centre sat 250px down-and-right of its point and the whole
   // gradient heavily favoured the bottom-right of the screen
   // (Justin's 2026-12-01 report).
   const randomPoint = () =>
-    `calc(${Math.random() * 100}vw - 170px), calc(${Math.random() * 100}vh - 170px)`;
+    `calc(${Math.random() * 100}vw - 120px), calc(${Math.random() * 100}vh - 120px)`;
 
   const startEndPosition = randomPoint();
   const midPosition1 = randomPoint();
@@ -72,13 +72,16 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
   // The blob's starting spot is a random point too, centred the same
   // way (see generateRandomKeyframes).
   const randomPosition = () =>
-    `calc(${Math.random() * 100}vw - 170px), calc(${Math.random() * 100}vh - 170px)`;
+    `calc(${Math.random() * 100}vw - 120px), calc(${Math.random() * 100}vh - 120px)`;
 
-  // Light mode: bright pastel blobs. Dark mode: cyan-forward glows that
-  // read on a near-black background (Justin's 2026-12-01 request — more
-  // cyan in dark mode; the purples are gone). A deep blue, a sky blue
-  // and a greener teal are in there too so it does not read as one
-  // solid cyan wash (his 2026-12-01 report). No orange anywhere.
+  // Light mode: DARKER, deeper blobs (Justin's 2026-12-01 request —
+  // the pastels were too washed out). Same hues as before, just the
+  // deeper 500/600 shades instead of the light 200/300 pastels.
+  // Dark mode: cyan-forward glows that read on a near-black background
+  // (Justin's 2026-12-01 request — more cyan in dark mode; the
+  // purples are gone). A deep blue, a sky blue and a greener teal are
+  // in there too so it does not read as one solid cyan wash (his
+  // 2026-12-01 report). No orange anywhere.
   const palette = dark
     ? [
         '#22D3EE', // cyan (brand)
@@ -89,7 +92,7 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
         '#38BDF8', // sky blue
         '#0E7490', // teal
       ]
-    : ['#93C5FD', '#98FB98', '#87CEFA', '#A5B4FC', '#BA55D3', '#40E0D0', '#67E8F9'];
+    : ['#3B82F6', '#22C55E', '#0EA5E9', '#6366F1', '#9333EA', '#14B8A6', '#06B6D4'];
   const blend = dark ? 'mix-blend-screen' : 'mix-blend-color';
 
   return (
@@ -103,14 +106,17 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
         <Blob
           key={color}
           color={color}
-          className={`w-[340px] h-[340px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
+          className={`w-[240px] h-[240px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
           animationName={`animateBlob${(i % 5) + 1}`}
           duration={`${12 + i * 3}s`}
           initialPosition={randomPosition()}
           // 0.6, not 1: at full opacity the 7 blobs covered the whole
           // screen and the dark background never showed (Justin's
           // 2026-12-01 report — the gradient was overwhelming). The
-          // settled (results) dimming to 0.12 is unchanged.
+          // blobs are 240px now (were 500, then 400, then 340) because
+          // they still dominated the entire background, especially in
+          // dark mode (his 2026-12-01 request). The settled (results)
+          // dimming to 0.12 is unchanged.
           opacity={settled ? 0.12 : 0.6}
         />
       ))}
