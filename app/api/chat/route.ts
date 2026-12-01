@@ -1,7 +1,7 @@
 import { BingResults } from "@/app/types";
 import { auth } from "@/server/auth";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { CoreMessage, generateText, streamText } from "ai";
+import { CoreMessage, generateText, StreamingTextResponse } from "ai";
 import { Supermemory } from "supermemory";
 import {
 	buildSystemPrompt,
@@ -15,32 +15,35 @@ const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 const supermemoryApiKey = process.env.SUPERMEMORY_API_KEY;
 
 // Gemini models fail with 503 "high demand" under load (seen 2026-11-30
-// on gemini-3.5-flash) and older models get retired outright — on
+// on gemini-3.8-flash) and older models get retired outright — on
 // 2026-11-30 the logs showed gemini-2.0-flash and gemini-2.5-flash-lite
 // both 404 with "no longer available", and Google's own error messages
-// named the replacements. Try each in order: a 1-token probe call finds a
-// model that is actually answering right now, so the real stream runs on
-// a live model instead of retrying a dead one 3 times and wiping the page.
-// If Google retires another one, its 404 names the replacement.
+// named the replacements. A 1-token probe can pass while the real call
+// 503s, and the SDK's default retries then re-ran the dead model for
+// ~48 s while the user stared at a spinner (the Walmart search,
+// 2026-11-30 20:00 EST). So there is no probe and no stream retry: do
+// the real answer call per model, with maxRetries 0 and a per-model
+// timeout, and fall back to the next model on failure. If Google retires
+// another one, its 404 names the replacement.
 // The candidate list and timeouts come from the admin center (/admin);
 // the defaults below are only the fallback when KV is not connected.
-const pickWorkingModel = async (
+const answerWithFallback = async (
 	google: ReturnType<typeof createGoogleGenerativeAI>,
 	candidates: string[],
-	probeTimeoutMs: number,
-): Promise<string | null> => {
+	messages: CoreMessage[],
+	timeoutMs: number,
+): Promise<{ text: string; modelName: string } | null> => {
 	for (const name of candidates) {
 		try {
-			await generateText({
+			const result = await generateText({
 				model: google(name),
-				prompt: "ok",
-				maxTokens: 1,
+				messages,
 				maxRetries: 0,
-				abortSignal: AbortSignal.timeout(probeTimeoutMs),
+				abortSignal: AbortSignal.timeout(timeoutMs),
 			});
-			return name;
+			return { text: result.text, modelName: name };
 		} catch (e) {
-			console.error(`Model ${name} unavailable, trying next`, e);
+			console.error(`Model ${name} failed, trying next`, e);
 		}
 	}
 	return null;
@@ -179,37 +182,41 @@ export const POST = async (request: Request): Promise<Response> => {
 		...history,
 	];
 
-	const stream = await (async () => {
-		const modelName = await pickWorkingModel(
+	let answer: { text: string; modelName: string } | null = null;
+	try {
+		answer = await answerWithFallback(
 			google,
 			settings.modelCandidates,
-			settings.probeTimeoutMs,
+			messages,
+			// Fail fast per model: a hung model must not eat the whole
+			// function budget before the next one is tried.
+			Math.min(settings.streamTimeoutMs, 60000),
 		);
-		if (!modelName) {
-			throw new Error("All Gemini models unavailable");
-		}
-		console.log(`Answering with ${modelName}`);
-		await incrStat("answers");
-		await incrStat(`model:${modelName}`);
-		return streamText({
-			model: google(modelName),
-			messages: messages,
-			// A stalled stream used to hang the function until Vercel killed
-			// it at 300 s; fail fast instead so the client can show an error.
-			abortSignal: AbortSignal.timeout(settings.streamTimeoutMs),
-		});
-	})().catch((e) => {
-		console.error("Chat stream failed", e);
+	} catch (e) {
+		console.error("Chat answer failed", e);
 		void logAdminError("chat", e instanceof Error ? e.message : String(e));
-		return null;
-	});
+	}
 
-	if (!stream) {
+	if (!answer) {
+		void logAdminError("chat", "All Gemini models unavailable");
 		return new Response(
 			"The answer service is busy right now. Please try again in a moment.",
 			{ status: 503 },
 		);
 	}
 
-	return stream.toDataStreamResponse();
+	console.log(`Answering with ${answer.modelName}`);
+	await incrStat("answers");
+	await incrStat(`model:${answer.modelName}`);
+
+	// Plain-text stream (the client uses streamProtocol "text"): the
+	// answer arrives whole instead of token by token, but it arrives —
+	// a failed model now falls back to the next one instead of hanging.
+	const stream = new ReadableStream({
+		start(controller) {
+			controller.enqueue(new TextEncoder().encode(answer.text));
+			controller.close();
+		},
+	});
+	return new StreamingTextResponse(stream);
 };
