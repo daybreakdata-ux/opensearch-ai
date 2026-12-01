@@ -4,13 +4,13 @@ import React, { useEffect } from 'react';
 
 const generateRandomKeyframes = (name: string) => {
   // Each stop is a random point on the screen, and the blob is CENTERED
-  // on it (the -200px is half the 400px blob). Before this fix the
+  // on it (the -170px is half the 340px blob). Before this fix the
   // translate put the blob's top-left corner on the point, so every
   // blob's centre sat 250px down-and-right of its point and the whole
   // gradient heavily favoured the bottom-right of the screen
   // (Justin's 2026-12-01 report).
   const randomPoint = () =>
-    `calc(${Math.random() * 100}vw - 200px), calc(${Math.random() * 100}vh - 200px)`;
+    `calc(${Math.random() * 100}vw - 170px), calc(${Math.random() * 100}vh - 170px)`;
 
   const startEndPosition = randomPoint();
   const midPosition1 = randomPoint();
@@ -72,7 +72,7 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
   // The blob's starting spot is a random point too, centred the same
   // way (see generateRandomKeyframes).
   const randomPosition = () =>
-    `calc(${Math.random() * 100}vw - 200px), calc(${Math.random() * 100}vh - 200px)`;
+    `calc(${Math.random() * 100}vw - 170px), calc(${Math.random() * 100}vh - 170px)`;
 
   // Light mode: bright pastel blobs. Dark mode: cyan-forward glows that
   // read on a near-black background (Justin's 2026-12-01 request — more
@@ -103,7 +103,7 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
         <Blob
           key={color}
           color={color}
-          className={`w-[400px] h-[400px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
+          className={`w-[340px] h-[340px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
           animationName={`animateBlob${(i % 5) + 1}`}
           duration={`${12 + i * 3}s`}
           initialPosition={randomPosition()}
