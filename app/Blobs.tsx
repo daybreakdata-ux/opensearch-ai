@@ -28,60 +28,53 @@ const Blob: React.FC<{
   animationName: string;
   duration: string;
   initialPosition: string;
-  settled?: boolean;
-  edgePosition?: string;
-  edgeAxis?: "X" | "Y";
-  driftDuration?: string;
-  fadeDuration?: string;
-  fadeDelay?: string;
-}> = ({ color, className, animationName, duration, initialPosition, settled, edgePosition, edgeAxis, driftDuration, fadeDuration, fadeDelay }) => {
+}> = ({ color, className, animationName, duration, initialPosition }) => {
   return (
     <div
-      // All blobs share one origin (absolute, top-left of this inset-0
-      // container) so `translate(edgePosition)` positions each one from
-      // the same point. Before this, the blobs sat in normal flow and
-      // stacked 500px apart, so the edge offsets landed most of them far
-      // below the screen and only one or two showed up, bunched in a
-      // corner (Justin's 2026-11-30 screenshot).
       className={`blob absolute left-0 top-0 ${className}`}
-      style={
-        settled
-          ? {
-              backgroundColor: color,
-              transition: "transform 1.5s ease-in-out",
-              transform: `translate(${edgePosition})`,
-              // Neon edge glow (Justin's 2026-11-30 request): NOT a crisp
-              // line. Each settled blob keeps gliding along its edge (the
-              // standalone `translate` property, so it composes with the
-              // edge `transform` above) and fades in and out, so the glow
-              // moves around the perimeter in varying intensities, like
-              // the drifting gradient used to — but confined to the edges.
-              animation: `driftEdge${edgeAxis} ${driftDuration} ease-in-out infinite alternate, glowFade ${fadeDuration} ease-in-out infinite`,
-              animationDelay: `0s, ${fadeDelay}`,
-            }
-          : {
-              backgroundColor: color,
-              animation: `${animationName} ${duration} infinite ease-in-out`,
-              transform: `translate(${initialPosition})`,
-            }
-      }
+      style={{
+        backgroundColor: color,
+        animation: `${animationName} ${duration} infinite ease-in-out`,
+        transform: `translate(${initialPosition})`,
+      }}
     ></div>
   );
 };
 
-// Where each blob rests when settled: around the perimeter, half off-screen,
-// so they read as a glow around the edge with a clear middle. These are
-// offsets from the shared top-left origin (each blob is absolutely
-// positioned at 0,0), so they spread around the whole perimeter.
-const EDGE_POSITIONS = [
-  "50vw, -25vh", // top
-  "90vw, 20vh", // right, upper
-  "85vw, 90vh", // right, lower
-  "50vw, 100vh", // bottom
-  "5vw, 85vh", // left, lower
-  "-10vw, 40vh", // left
-  "20vw, -20vh", // top, left
-];
+// Soft rotating perimeter glow (Justin's 2026-11-30 request): a neon glow
+// that hugs the whole edge of the screen, rotates around it, changes
+// colors, and fades in and out. It is a conic-gradient ring, masked to a
+// border band and softened by the wrapper's blur, so it reads as a diffuse
+// neon glow — NOT a crisp line (the sharp ring from the Orion round was
+// rejected for exactly that). The gradient angle rotates (36 s per
+// revolution), so the colors travel around the perimeter and change at
+// every point on the edge; the opacity pulses so the intensity fades in
+// and out. The blobs are NOT shown once settled: on a phone they are
+// nearly as wide as the screen, so they washed the whole page instead of
+// hugging the edge (the "bunched in the corner" and full-screen purple
+// wash in Justin's 2026-11-30 screenshots).
+const PerimeterGlow: React.FC = () => {
+  return (
+    <div
+      className="absolute inset-0"
+      style={{
+        background:
+          "conic-gradient(from var(--glow-angle, 0deg), #ff2d78, #ff8a00, #ffe600, #00e676, #00e5ff, #2979ff, #d500f9, #ff2d78)",
+        // Mask to a border band: only the outer 32px shows, the middle
+        // stays clear so the answer is readable against a plain
+        // background. The wrapper's blur softens the band into a glow.
+        WebkitMask:
+          "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+        WebkitMaskComposite: "xor",
+        mask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+        maskComposite: "exclude",
+        padding: "32px",
+        animation:
+          "spinGlowAngle 36s linear infinite, glowPulse 7s ease-in-out infinite",
+      }}
+    />
+  );
+};
 
 const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
   dark = false,
@@ -95,22 +88,20 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
       ${generateRandomKeyframes('animateBlob3')}
       ${generateRandomKeyframes('animateBlob4')}
       ${generateRandomKeyframes('animateBlob5')}
-      /* Settled edge glow: blobs slide along their edge (top/bottom slide
-         sideways, left/right slide up and down) and fade in and out, each
-         on its own slow rhythm. The translate property animates
-         independently of the edge transform, so the glide to the edge
-         still works. */
-      @keyframes driftEdgeX {
-        from { translate: -16vw 0; }
-        to { translate: 16vw 0; }
+      /* Perimeter glow: the conic angle rotates so the colors travel
+         around the edge, and the opacity pulses so the glow fades in
+         and out in varying intensities. */
+      @property --glow-angle {
+        syntax: '<angle>';
+        initial-value: 0deg;
+        inherits: false;
       }
-      @keyframes driftEdgeY {
-        from { translate: 0 -14vh; }
-        to { translate: 0 14vh; }
+      @keyframes spinGlowAngle {
+        to { --glow-angle: 360deg; }
       }
-      @keyframes glowFade {
-        0%, 100% { opacity: 0.25; }
-        50% { opacity: 0.7; }
+      @keyframes glowPulse {
+        0%, 100% { opacity: 0.35; }
+        50% { opacity: 0.8; }
       }
     `;
     document.head.appendChild(style);
@@ -141,26 +132,20 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
 
   return (
     <div className="absolute inset-0 overflow-hidden -z-10">
-      {palette.map((color, i) => (
-        <Blob
-          key={color}
-          color={color}
-          className={`w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
-          animationName={`animateBlob${(i % 5) + 1}`}
-          duration={`${12 + i * 3}s`}
-          initialPosition={randomPosition()}
-          settled={settled}
-          edgePosition={EDGE_POSITIONS[i % EDGE_POSITIONS.length]}
-          // Top and bottom blobs (indices 0, 3, 6) slide sideways along
-          // their edge; left and right blobs slide up and down. Each has
-          // its own slow drift and fade rhythm so the glow never sits
-          // still or at one intensity.
-          edgeAxis={i % 3 === 0 ? "X" : "Y"}
-          driftDuration={`${26 + i * 3}s`}
-          fadeDuration={`${7 + (i % 4) * 2}s`}
-          fadeDelay={`${-i * 1.3}s`}
-        />
-      ))}
+      {settled ? (
+        <PerimeterGlow />
+      ) : (
+        palette.map((color, i) => (
+          <Blob
+            key={color}
+            color={color}
+            className={`w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
+            animationName={`animateBlob${(i % 5) + 1}`}
+            duration={`${12 + i * 3}s`}
+            initialPosition={randomPosition()}
+          />
+        ))
+      )}
     </div>
   );
 };
