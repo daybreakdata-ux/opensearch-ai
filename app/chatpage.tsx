@@ -86,6 +86,7 @@ function ChatPage({ user }: { user: Session | null }) {
     append,
     setInput,
     setMessages,
+    stop,
     isLoading: isChatLoading,
     error: chatError,
   // The chat route returns a plain-text stream (streamProtocol "text"):
@@ -349,17 +350,29 @@ function ChatPage({ user }: { user: Session | null }) {
     e?.type === "keydown" && e.stopPropagation();
 
     setIsSearching(true);
+    // Generation counter: a back/home navigation (or a newer search)
+    // bumps this, so an in-flight search that resolves afterwards knows
+    // it was cancelled and does not resurrect the results or start a
+    // chat for a search the user already left.
+    const mySeq = ++searchSeq.current;
 
     try {
       // For search, we'll still use the server action directly since it needs to be called on form submit
       // and we want to handle the chat flow
       const data = await getSearchResultsFromMemory(query, user, effectiveLocation);
+      if (searchSeq.current !== mySeq) return;
       if (!data) {
         setIsSearching(false);
         return;
       }
 
       setSearchResultsData(data);
+      // The web search is done — the answer now streams via useChat
+      // (tracked by isChatLoading). Without this, isSearching stayed true
+      // forever on a successful search, and going back to the homepage
+      // showed a stuck "Searching the web..." for a search that was
+      // already finished (Justin's 2026-11-30 report).
+      setIsSearching(false);
 
       // Put the query in the URL so the phone's back button has somewhere
       // to go back to: back pops this entry and the popstate handler below
@@ -392,15 +405,22 @@ function ChatPage({ user }: { user: Session | null }) {
   };
 
   const initialRender = useRef(true);
+  const searchSeq = useRef(0);
 
   // Phone back button (Justin's 2026-11-30 request): going back pops the
   // ?q= entry the search pushed, so the URL loses its query — clear the
   // results and the chat and show the homepage. pushState (router.push)
   // does not fire popstate, so a search never clears itself this way.
+  // Also cancel anything still running (the web search / the chat stream)
+  // and reset the searching flag, or the homepage comes back showing a
+  // stuck "Searching the web..." for a search that is no longer there.
   useEffect(() => {
     const onPopState = () => {
       const params = new URLSearchParams(window.location.search);
       if (!params.get("q")) {
+        searchSeq.current++;
+        setIsSearching(false);
+        stop();
         setSearchResultsData(null);
         setMessages([]);
         setInput("");
@@ -411,6 +431,9 @@ function ChatPage({ user }: { user: Session | null }) {
   }, []);
 
   const goHome = () => {
+    searchSeq.current++;
+    setIsSearching(false);
+    stop();
     setSearchResultsData(null);
     setMessages([]);
     setInput("");
@@ -490,14 +513,14 @@ function ChatPage({ user }: { user: Session | null }) {
                         src={logo}
                         alt="Orion Logo"
                         className="invert dark:invert-0"
-                        width={48}
-                        height={48}
+                        width={60}
+                        height={60}
                         priority
                       />
                     </div>
                     <div className='space-y-0.5 '>
-                      <h1 className='text-3xl font-light leading-none whitespace-nowrap'>Orion</h1>
-                      <h1 className='text-sm ml-0.5 tracking-widest font-light font-sans leading-none text-muted-foreground'>by Daybreak Digital</h1>
+                      <h1 className='text-4xl font-light leading-none whitespace-nowrap'>Orion</h1>
+                      <h1 className='text-base ml-0.5 tracking-widest font-light font-sans leading-none text-muted-foreground'>by Daybreak Digital</h1>
                     </div>
                   </a>
 
@@ -736,7 +759,7 @@ function ChatPage({ user }: { user: Session | null }) {
               )}
 
               {searchResultsData.location && (
-                <p className="text-xs font-medium text-neutral-700 dark:text-neutral-200">
+                <p className="text-base font-medium text-neutral-700 dark:text-neutral-200">
                   Results near {searchResultsData.location}
                 </p>
               )}
@@ -889,7 +912,7 @@ function ChatPage({ user }: { user: Session | null }) {
               {user && user.user && effectiveLocation && (
                 <div className="relative -mt-2">
                   <div className="flex items-center gap-2">
-                    <p className="text-xs font-medium text-neutral-700 dark:text-neutral-200">
+                    <p className="text-base font-medium text-neutral-700 dark:text-neutral-200">
                       Near {effectiveLocation}
                     </p>
                     {/* The triangle shows only while the location is
