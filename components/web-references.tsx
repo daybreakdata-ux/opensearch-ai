@@ -27,55 +27,8 @@ export default function WebReferences({
 		<>
 			<Credenza>
 				<div className="flex flex-col gap-2 mb-4">
-					<div className="flex flex-row gap-4 overflow-x-auto mt-4">
-						{searchResults?.web.results
-							.slice(0, 6)
-							.map((item: any, index: number) => (
-								<div
-									key={item.url ?? `result-${index}`}
-									className="bg-white border border-neutral-400 backdrop-blur-md rounded-xl bg-opacity-30 dark:bg-neutral-800 dark:bg-opacity-70 dark:border-neutral-600 w-96 max-md:w-72 flex flex-col gap-4 p-2"
-								>
-									<a
-										href={item.url}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="flex gap-4 p-4 items-center"
-									>
-										<div className="flex flex-col gap-2">
-											<div className="flex gap-2 items-center">
-												{item.meta_url?.favicon ? (
-													<img
-														src={item.meta_url.favicon}
-														alt=""
-														className="w-4 h-4 object-cover rounded"
-													/>
-												) : null}
-												<h2 className="font-semibold line-clamp-2 text-sm text-neutral-500 dark:text-neutral-100">
-													{item.title}
-												</h2>
-											</div>
-											<p
-												className="text-sm line-clamp-3 dark:text-neutral-300"
-												dangerouslySetInnerHTML={{
-													__html: DOMPurify.sanitize(item.description),
-												}}
-											></p>
-										</div>
-									</a>
-								</div>
-							))}
-
-						{searchResults.web.results.length > 6 && (
-							<CredenzaTrigger className="bg-white backdrop-blur-md rounded-xl bg-opacity-50 dark:bg-neutral-800 dark:bg-opacity-70 w-96 max-md:w-72 flex flex-col gap-4 p-4 h-32 cursor-pointer">
-								<div className="flex flex-col gap-4 p-4">
-									<h2 className="font-semibold">
-										{searchResults.web.results.length - 6} more results
-									</h2>
-								</div>
-							</CredenzaTrigger>
-						)}
-					</div>
-
+					{/* Images sit ABOVE the source cards, and each one is a
+					    link — tapping it opens the image in a new tab. */}
 					<div className="flex gap-4 overflow-x-auto mt-4">
 						{searchResults?.web.results.slice(0, 6).map((item: any) => {
 							const src = item.thumbnail?.src;
@@ -83,12 +36,19 @@ export default function WebReferences({
 							if (!src) return null;
 
 							return (
-								<img
+								<a
 									key={item.url}
-									src={src}
-									alt={item.description}
-									className="w-24 h-24 object-cover rounded"
-								/>
+									href={src}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="shrink-0"
+								>
+									<img
+										src={src}
+										alt={item.description}
+										className="w-24 h-24 object-cover rounded"
+									/>
+								</a>
 							);
 						})}
 						{searchResults.web.results.length > 4 && (
@@ -104,6 +64,58 @@ export default function WebReferences({
 									</span>
 								</div>
 							</div>
+						)}
+					</div>
+
+					{/* Source cards: short and wide, tight to the text, and
+					    glass — near-transparent with a blur, so the glow
+					    behind them shows through. */}
+					<div className="flex flex-row gap-4 overflow-x-auto mt-4">
+						{searchResults?.web.results
+							.slice(0, 6)
+							.map((item: any, index: number) => (
+								<div
+									key={item.url ?? `result-${index}`}
+									className="bg-white bg-opacity-10 dark:bg-white dark:bg-opacity-10 border border-white/30 dark:border-white/20 backdrop-blur-md rounded-xl w-[26rem] max-md:w-80 flex flex-col p-2"
+								>
+									<a
+										href={item.url}
+										target="_blank"
+										rel="noopener noreferrer"
+										className="flex flex-col gap-1 p-1"
+									>
+										<div className="flex flex-col gap-1">
+											<div className="flex gap-2 items-center">
+												{item.meta_url?.favicon ? (
+													<img
+														src={item.meta_url.favicon}
+														alt=""
+														className="w-4 h-4 object-cover rounded"
+													/>
+												) : null}
+												<h2 className="font-semibold line-clamp-2 text-sm text-neutral-500 dark:text-neutral-100">
+													{item.title}
+												</h2>
+											</div>
+											<p
+												className="text-sm line-clamp-2 dark:text-neutral-300"
+												dangerouslySetInnerHTML={{
+													__html: DOMPurify.sanitize(item.description),
+												}}
+											></p>
+										</div>
+									</a>
+								</div>
+							))}
+
+						{searchResults.web.results.length > 6 && (
+							<CredenzaTrigger className="bg-white bg-opacity-10 dark:bg-white dark:bg-opacity-10 border border-white/30 dark:border-white/20 backdrop-blur-md rounded-xl w-[26rem] max-md:w-80 flex flex-col gap-1 p-2 min-h-[96px] justify-center cursor-pointer">
+								<div className="flex flex-col gap-1 p-1">
+									<h2 className="font-semibold">
+										{searchResults.web.results.length - 6} more results
+									</h2>
+								</div>
+							</CredenzaTrigger>
 						)}
 					</div>
 				</div>
