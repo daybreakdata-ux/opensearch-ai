@@ -114,7 +114,18 @@ function Globe({ dark = false }: { dark?: boolean }) {
   return (
     <div
       className="relative overflow-hidden"
-      style={{ width: size || '100vw', height: size || '100vw' }}
+      style={{
+        width: size || '100vw',
+        height: size || '100vw',
+        // Light mode only: clip to the sphere's circle so the glowing
+        // halo (cobe's glowColor ring) outside the sphere is cut off —
+        // Justin wants no ring around the light-mode globe (he likes
+        // the dark-mode ring, so dark mode keeps the halo). Cobe's
+        // sphere radius is 0.8 of the half-width, i.e. 40% of the full
+        // width, so a 40% circle matches it; the dots and markers are
+        // all inside the sphere, so only the halo is removed.
+        clipPath: dark ? undefined : 'circle(40% at 50% 50%)',
+      }}
     >
       <canvas
         ref={canvasRef}
