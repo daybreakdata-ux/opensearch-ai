@@ -60,6 +60,19 @@
   }
 }
 
+/* Hide a scrollbar while keeping the element scrollable (the search
+   box and the page were showing a grey scrollbar track on Justin's
+   phone, 2026-11-30). */
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 @keyframes chaoticBlob {
   0%, 100% {
     transform: scale(1) rotate(0deg);
