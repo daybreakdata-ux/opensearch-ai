@@ -52,30 +52,34 @@ function Globe({ dark = false }: { dark?: boolean }) {
       height: size * 2,
       phi: 0,
       theta: 0,
-      dark: dark ? 0 : 1,
+      dark: dark ? 1 : 0,
       diffuse: 1.2,
       mapSamples: 16000,
-      // The globe itself is white in both modes (Justin's correction
-      // 2026-11-30: white globe, not a white disc behind a dark globe).
-      // The glow around it is white too (his 2026-11-30 request — the
-      // purple glow had to go). The markers are cyan in both modes
-      // (his 2026-12-01 request — more cyan in dark mode), and cyan
-      // reads on white.
-      // SWAPPED (Justin's 2026-12-01 request): dark mode shows the
-      // globe light mode used to show, and light mode shows the one
-      // dark mode used to show — the cobe `dark` flag, the opacity and
-      // the marker shade are all inverted from the app theme.
+      // WIREFRAME globe (Justin's 2026-12-01 request — the solid globe
+      // looked too much like a sticker). How cobe renders it: the colour
+      // is baseColor * W, where W is bright on the land dots and dim on
+      // the ocean when cobe `dark` is 1, and the other way round when it
+      // is 0. So:
+      // - Dark mode: cobe dark=1, base white. The ocean sits at ~0.1
+      //   grey (nearly the page background — no visible fill) and the
+      //   land dots render bright white; the glow is white, so the
+      //   outline/ring is white too. White dots + white ring, no fill.
+      // - Light mode: the opposite — cobe dark=0, base white. The ocean
+      //   is bright white (blends into the light page background) and
+      //   the land dots render dark; the glow and markers are black.
+      // This REPLACES the 2026-12-01 globe swap (which inverted the
+      // cobe dark flag) — the wireframe sets each mode explicitly.
       mapBrightness: 6,
       baseColor: [1, 1, 1],
-      markerColor: dark ? [0.1, 0.8, 1] : [0.13, 0.83, 0.93],
-      glowColor: [1, 1, 1],
+      markerColor: dark ? [1, 1, 1] : [0, 0, 0],
+      glowColor: dark ? [1, 1, 1] : [0, 0, 0],
       markers: [
         // longitude latitude
         { location: [37.7595, -122.4367], size: 0.03 },
         { location: [40.7128, -74.006], size: 0.1 },
       ],
       scale: 1,
-      opacity: dark ? 0.5 : 0.75,
+      opacity: 1,
       onRender: (state) => {
         // Called on every animation frame.
         // `state` will be an empty object, return updated params.
