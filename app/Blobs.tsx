@@ -4,13 +4,13 @@ import React, { useEffect } from 'react';
 
 const generateRandomKeyframes = (name: string) => {
   // Each stop is a random point on the screen, and the blob is CENTERED
-  // on it (the -250px is half the 500px blob). Before this fix the
+  // on it (the -200px is half the 400px blob). Before this fix the
   // translate put the blob's top-left corner on the point, so every
   // blob's centre sat 250px down-and-right of its point and the whole
   // gradient heavily favoured the bottom-right of the screen
   // (Justin's 2026-12-01 report).
   const randomPoint = () =>
-    `calc(${Math.random() * 100}vw - 250px), calc(${Math.random() * 100}vh - 250px)`;
+    `calc(${Math.random() * 100}vw - 200px), calc(${Math.random() * 100}vh - 200px)`;
 
   const startEndPosition = randomPoint();
   const midPosition1 = randomPoint();
@@ -72,7 +72,7 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
   // The blob's starting spot is a random point too, centred the same
   // way (see generateRandomKeyframes).
   const randomPosition = () =>
-    `calc(${Math.random() * 100}vw - 250px), calc(${Math.random() * 100}vh - 250px)`;
+    `calc(${Math.random() * 100}vw - 200px), calc(${Math.random() * 100}vh - 200px)`;
 
   // Light mode: bright pastel blobs. Dark mode: cyan-forward glows that
   // read on a near-black background (Justin's 2026-12-01 request — more
@@ -103,11 +103,15 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
         <Blob
           key={color}
           color={color}
-          className={`w-[500px] h-[500px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
+          className={`w-[400px] h-[400px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
           animationName={`animateBlob${(i % 5) + 1}`}
           duration={`${12 + i * 3}s`}
           initialPosition={randomPosition()}
-          opacity={settled ? 0.12 : 1}
+          // 0.6, not 1: at full opacity the 7 blobs covered the whole
+          // screen and the dark background never showed (Justin's
+          // 2026-12-01 report — the gradient was overwhelming). The
+          // settled (results) dimming to 0.12 is unchanged.
+          opacity={settled ? 0.12 : 0.6}
         />
       ))}
     </div>
