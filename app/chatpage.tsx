@@ -23,7 +23,7 @@ import {
   CredenzaHeader,
   CredenzaTitle,
 } from "@/components/ui/credenza";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import WebReferences from "@/components/web-references";
 import { getSearchResultsFromMemory } from './actions';
 
@@ -75,6 +75,7 @@ function ChatPage({ user }: { user: Session | null }) {
   const [isSearching, setIsSearching] = useState(false);
 
   const searchParams = useSearchParams();
+  const router = useRouter();
   const initialQuery = searchParams.get("q") ?? "";
 
   const {
@@ -84,6 +85,7 @@ function ChatPage({ user }: { user: Session | null }) {
     handleSubmit,
     append,
     setInput,
+    setMessages,
     isLoading: isChatLoading,
     error: chatError,
   // The chat route returns a plain-text stream (streamProtocol "text"):
@@ -359,6 +361,14 @@ function ChatPage({ user }: { user: Session | null }) {
 
       setSearchResultsData(data);
 
+      // Put the query in the URL so the phone's back button has somewhere
+      // to go back to: back pops this entry and the popstate handler below
+      // clears the results, landing on the homepage. Skip it when the URL
+      // already carries this query (a fresh load or a reload).
+      if (searchParams.get("q") !== query) {
+        router.push(`?q=${encodeURIComponent(query)}`, { scroll: false });
+      }
+
       if (!e) {
         append({
           role: "user",
@@ -382,6 +392,30 @@ function ChatPage({ user }: { user: Session | null }) {
   };
 
   const initialRender = useRef(true);
+
+  // Phone back button (Justin's 2026-11-30 request): going back pops the
+  // ?q= entry the search pushed, so the URL loses its query — clear the
+  // results and the chat and show the homepage. pushState (router.push)
+  // does not fire popstate, so a search never clears itself this way.
+  useEffect(() => {
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      if (!params.get("q")) {
+        setSearchResultsData(null);
+        setMessages([]);
+        setInput("");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const goHome = () => {
+    setSearchResultsData(null);
+    setMessages([]);
+    setInput("");
+    router.push("/", { scroll: false });
+  };
 
   useEffect(() => {
     if (initialRender.current) {
@@ -418,7 +452,7 @@ function ChatPage({ user }: { user: Session | null }) {
   );
 
   return (
-    <div className="relative h-[100dvh] overflow-x-clip">
+    <div className="relative h-[100dvh] overflow-x-clip no-scrollbar">
       <div className="absolute flex max-h-screen h-full overflow-hidden items-center justify-center w-full -z-10 blur-xl">
         {/* Once the answer loads, the blobs glide to the screen edges and
             stay there as a glow, leaving a clear middle to read against. */}
@@ -430,11 +464,20 @@ function ChatPage({ user }: { user: Session | null }) {
             {
               searchResultsData ? (
                 <button
-                  onClick={() => {
-                    window.location.reload();
-                  }}
+                  onClick={goHome}
+                  aria-label="Home"
+                  title="Home"
+                  className="p-1 text-foreground"
                 >
-                  Home
+                  <svg
+                    width="24"
+                    height="24"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 3l9 8h-3v9h-4v-6h-4v6H6v-9H3l9-8z" />
+                  </svg>
                 </button>
               ) : (
                 <div className="flex flex-col gap-4 justify-center">
@@ -693,7 +736,7 @@ function ChatPage({ user }: { user: Session | null }) {
               )}
 
               {searchResultsData.location && (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs font-medium text-neutral-700 dark:text-neutral-200">
                   Results near {searchResultsData.location}
                 </p>
               )}
@@ -793,7 +836,7 @@ function ChatPage({ user }: { user: Session | null }) {
                     name="query"
                     rows={1}
                     placeholder="What would you like to know?"
-                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-purple-500/50 p-4 pr-14 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white dark:placeholder-neutral-400 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
+                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-purple-500/50 p-4 pr-14 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white placeholder-neutral-600 dark:placeholder-neutral-300 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto no-scrollbar ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
                       }`}
                     disabled={isSearching}
                     //   keydown listener to submit form on enter
@@ -846,7 +889,7 @@ function ChatPage({ user }: { user: Session | null }) {
               {user && user.user && effectiveLocation && (
                 <div className="relative -mt-2">
                   <div className="flex items-center gap-2">
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs font-medium text-neutral-700 dark:text-neutral-200">
                       Near {effectiveLocation}
                     </p>
                     {/* The triangle shows only while the location is
@@ -862,7 +905,7 @@ function ChatPage({ user }: { user: Session | null }) {
                         }}
                         aria-label="Use precise location"
                         title="Use precise location"
-                        className="text-muted-foreground hover:text-foreground p-0.5"
+                        className="text-neutral-600 dark:text-neutral-300 hover:text-foreground p-0.5"
                       >
                         <svg
                           width="14"
