@@ -46,31 +46,56 @@ const Blob: React.FC<{
 // colors, and fades in and out. It is a conic-gradient ring, masked to a
 // border band and softened by the wrapper's blur, so it reads as a diffuse
 // neon glow — NOT a crisp line (the sharp ring from the Orion round was
-// rejected for exactly that). The gradient angle rotates (36 s per
-// revolution), so the colors travel around the perimeter and change at
-// every point on the edge; the opacity pulses so the intensity fades in
-// and out. The blobs are NOT shown once settled: on a phone they are
-// nearly as wide as the screen, so they washed the whole page instead of
-// hugging the edge (the "bunched in the corner" and full-screen purple
-// wash in Justin's 2026-11-30 screenshots).
+// rejected for exactly that).
+// Colors: ONLY the ones from the gradient background (the blob palette —
+// blues, purples, teal, cyan). No rainbow (his 2026-11-30 correction).
+// Band: 14px, less than half the old 32px (his "at least half as wide").
+// Corners: rounded (28px radius), and the thin band + blur lets the glow
+// fade into the black instead of a hard 90-degree edge.
+// Motion: driven by requestAnimationFrame, not CSS keyframes — the
+// @property angle animation did not move at all on his phone, so the
+// angle and the opacity pulse are set directly on the element every
+// frame. The blobs are NOT shown once settled: on a phone they are
+// nearly as wide as the screen, so they washed the whole page instead
+// of hugging the edge.
 const PerimeterGlow: React.FC = () => {
+  const ref = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const el = ref.current;
+      if (el) {
+        const t = (now - start) / 1000;
+        // One full trip around the perimeter every 36 s.
+        const angle = ((t / 36) * 360) % 360;
+        el.style.setProperty("--glow-angle", `${angle}deg`);
+        // Fade in and out over 7 s (opacity 0.35 to 0.8).
+        const opacity =
+          0.35 + 0.45 * (0.5 + 0.5 * Math.sin((t / 7) * Math.PI * 2));
+        el.style.opacity = opacity.toFixed(3);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
   return (
     <div
+      ref={ref}
       className="absolute inset-0"
       style={{
         background:
-          "conic-gradient(from var(--glow-angle, 0deg), #ff2d78, #ff8a00, #ffe600, #00e676, #00e5ff, #2979ff, #d500f9, #ff2d78)",
-        // Mask to a border band: only the outer 32px shows, the middle
-        // stays clear so the answer is readable against a plain
-        // background. The wrapper's blur softens the band into a glow.
+          "conic-gradient(from var(--glow-angle, 0deg), #2563eb, #7c3aed, #0e7490, #6d28d9, #0891b2, #4c1d95, #2563eb)",
+        // Mask to a rounded border band: only the outer edge shows, the
+        // middle stays clear so the answer is readable.
+        border: "14px solid transparent",
+        borderRadius: "28px",
         WebkitMask:
-          "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+          "linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0)",
         WebkitMaskComposite: "xor",
-        mask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+        mask: "linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0)",
         maskComposite: "exclude",
-        padding: "32px",
-        animation:
-          "spinGlowAngle 36s linear infinite, glowPulse 7s ease-in-out infinite",
       }}
     />
   );
@@ -88,21 +113,6 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
       ${generateRandomKeyframes('animateBlob3')}
       ${generateRandomKeyframes('animateBlob4')}
       ${generateRandomKeyframes('animateBlob5')}
-      /* Perimeter glow: the conic angle rotates so the colors travel
-         around the edge, and the opacity pulses so the glow fades in
-         and out in varying intensities. */
-      @property --glow-angle {
-        syntax: '<angle>';
-        initial-value: 0deg;
-        inherits: false;
-      }
-      @keyframes spinGlowAngle {
-        to { --glow-angle: 360deg; }
-      }
-      @keyframes glowPulse {
-        0%, 100% { opacity: 0.35; }
-        50% { opacity: 0.8; }
-      }
     `;
     document.head.appendChild(style);
 
