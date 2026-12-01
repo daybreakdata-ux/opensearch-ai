@@ -1006,7 +1006,7 @@ function ChatPage({ user }: { user: Session | null }) {
               {/* The heading above the search bar is the tagline, not the
                   app name (Justin's 2026-11-30 request). Sized down from
                   text-4xl so the longer phrase fits on a phone. */}
-              <div className="text-2xl md:text-4xl font-light text-center">The answer to everything</div>
+              <div className="text-2xl md:text-4xl font-light text-center">The answer to everything...</div>
 
               {user && user.user ? (
                 <form
