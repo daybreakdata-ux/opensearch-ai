@@ -2,6 +2,7 @@
 
 import createGlobe from 'cobe';
 import logo from './assets/logo.svg';
+import Image from 'next/image';
 
 import React, { useEffect, useRef, useState } from 'react';
 
@@ -65,9 +66,19 @@ function Globe({ dark = false }: { dark?: boolean }) {
       //   grey (nearly the page background — no visible fill) and the
       //   land dots render bright white; the glow is white, so the
       //   outline/ring is white too. White dots + white ring, no fill.
+      //   Opacity 1 — the wireframe is crisp on the near-black bg.
       // - Light mode: the opposite — cobe dark=0, base white. The ocean
-      //   is bright white (blends into the light page background) and
-      //   the land dots render dark; the glow and markers are black.
+      //   is bright white and the land dots render dark; the glow and
+      //   markers are black. BUT a white sphere does not blend into the
+      //   colourful pastel gradient the way a dark sphere blends into
+      //   the near-black dark background — it reads as a solid white
+      //   sticker (Justin's 2026-12-01 screenshot). So light mode runs
+      //   at opacity 0.3: cobe scales the whole globe (sphere + dots)
+      //   by (1+opacity)/2, so the sphere turns semi-transparent and
+      //   the gradient shows through it, while the black outline halo
+      //   is added at full strength and stays crisp. The dots get
+      //   fainter too, which is the trade-off — they stay dark grey
+      //   and readable.
       // This REPLACES the 2026-12-01 globe swap (which inverted the
       // cobe dark flag) — the wireframe sets each mode explicitly.
       mapBrightness: 6,
@@ -80,7 +91,7 @@ function Globe({ dark = false }: { dark?: boolean }) {
         { location: [40.7128, -74.006], size: 0.1 },
       ],
       scale: 1,
-      opacity: 1,
+      opacity: dark ? 1 : 0.3,
       onRender: (state) => {
         // Called on every animation frame.
         // `state` will be an empty object, return updated params.
@@ -110,14 +121,17 @@ function Globe({ dark = false }: { dark?: boolean }) {
       {/* The cyan Orion mark sits in the centre of the globe, ON TOP of
           the canvas — not behind it (Justin's 2026-12-01 request). The
           globe spins underneath, so the continents revolve around the
-          mark. It is 20% of the globe's width (height follows the
+          mark. It is 20% of the globe's width (the container keeps the
           mark's 37:30 aspect ratio), ignores pointer events so it never
-          blocks the globe, and sits above the canvas (z-10). */}
-      <img
-        src={logo}
-        alt="Orion"
-        className="pointer-events-none absolute left-1/2 top-1/2 z-10 w-[20%] -translate-x-1/2 -translate-y-1/2"
-      />
+          blocks the globe, and sits above the canvas (z-10).
+          Uses next/image, not a plain <img>: the logo.svg import is a
+          StaticImageData object, and a plain <img src={logo}> rendered
+          a broken-image icon (Justin's 2026-12-01 screenshot) —
+          next/image is what the header already uses for this same
+          import, and it resolves the object to its URL. */}
+      <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 aspect-[37/30] w-[20%] -translate-x-1/2 -translate-y-1/2">
+        <Image src={logo} alt="Orion" fill className="object-contain" priority />
+      </div>
     </div>
   );
 }
