@@ -1,6 +1,7 @@
 'use client'
 
 import createGlobe from 'cobe';
+import logo from './assets/logo.svg';
 
 import React, { useEffect, useRef, useState } from 'react';
 
@@ -105,6 +106,17 @@ function Globe({ dark = false }: { dark?: boolean }) {
           height: '100%',
           aspectRatio: 1,
         }}
+      />
+      {/* The cyan Orion mark sits in the centre of the globe, ON TOP of
+          the canvas — not behind it (Justin's 2026-12-01 request). The
+          globe spins underneath, so the continents revolve around the
+          mark. It is 20% of the globe's width (height follows the
+          mark's 37:30 aspect ratio), ignores pointer events so it never
+          blocks the globe, and sits above the canvas (z-10). */}
+      <img
+        src={logo}
+        alt="Orion"
+        className="pointer-events-none absolute left-1/2 top-1/2 z-10 w-[20%] -translate-x-1/2 -translate-y-1/2"
       />
     </div>
   );
