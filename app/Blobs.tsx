@@ -3,13 +3,19 @@
 import React, { useEffect } from 'react';
 
 const generateRandomKeyframes = (name: string) => {
-  const randomPosition = () => `${Math.random() * 100}vw`;
-  const randomOffset = () => `${Math.random() * 100}vh`;
+  // Each stop is a random point on the screen, and the blob is CENTERED
+  // on it (the -250px is half the 500px blob). Before this fix the
+  // translate put the blob's top-left corner on the point, so every
+  // blob's centre sat 250px down-and-right of its point and the whole
+  // gradient heavily favoured the bottom-right of the screen
+  // (Justin's 2026-12-01 report).
+  const randomPoint = () =>
+    `calc(${Math.random() * 100}vw - 250px), calc(${Math.random() * 100}vh - 250px)`;
 
-  const startEndPosition = `${randomPosition()}, ${randomOffset()}`;
-  const midPosition1 = `${randomPosition()}, ${randomOffset()}`;
-  const midPosition2 = `${randomPosition()}, ${randomOffset()}`;
-  const midPosition3 = `${randomPosition()}, ${randomOffset()}`;
+  const startEndPosition = randomPoint();
+  const midPosition1 = randomPoint();
+  const midPosition2 = randomPoint();
+  const midPosition3 = randomPoint();
 
   return `
     @keyframes ${name} {
@@ -63,21 +69,25 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
     };
   }, []);
 
+  // The blob's starting spot is a random point too, centred the same
+  // way (see generateRandomKeyframes).
   const randomPosition = () =>
-    `${Math.random() * 100}vw, ${Math.random() * 100}vh`;
+    `calc(${Math.random() * 100}vw - 250px), calc(${Math.random() * 100}vh - 250px)`;
 
   // Light mode: bright pastel blobs. Dark mode: cyan-forward glows that
   // read on a near-black background (Justin's 2026-12-01 request — more
-  // cyan in dark mode; the purples are gone). No orange anywhere.
+  // cyan in dark mode; the purples are gone). A deep blue, a sky blue
+  // and a greener teal are in there too so it does not read as one
+  // solid cyan wash (his 2026-12-01 report). No orange anywhere.
   const palette = dark
     ? [
         '#22D3EE', // cyan (brand)
         '#06B6D4', // cyan
         '#0891B2', // deep cyan
+        '#2DD4BF', // teal (greener — breaks up the cyan)
+        '#1E40AF', // deep blue (contrast)
+        '#38BDF8', // sky blue
         '#0E7490', // teal
-        '#67E8F9', // light cyan
-        '#2563EB', // blue (one, for depth)
-        '#52525B', // grey (one neutral)
       ]
     : ['#93C5FD', '#98FB98', '#87CEFA', '#A5B4FC', '#BA55D3', '#40E0D0', '#67E8F9'];
   const blend = dark ? 'mix-blend-screen' : 'mix-blend-color';
