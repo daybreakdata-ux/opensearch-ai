@@ -110,22 +110,30 @@ export const POST = async (request: Request): Promise<Response> => {
 	// Memories are a bonus, not a blocker: if Supermemory is down or the
 	// search fails, answer from the web results instead of failing the
 	// whole chat (an uncaught throw here used to wipe the results view).
+	// They also must not stall the answer: the lookup is raced against a
+	// 5 s timer (Justin's 2026-11-30 choice), so a slow memory service
+	// can never leave the answer sitting on "Checking your saved
+	// memories..." — it just answers from the web results instead.
 	let memories: string[] = [];
 	if (settings.memoryEnabled) {
 		try {
-			const memoriesResponse = await supermemory.search(
-				namespaceFor(user.user.email),
-				{
+			const memoriesResponse = await Promise.race([
+				supermemory.search(namespaceFor(user.user.email), {
 					query: body.input,
 					searchMode: "memories",
 					threshold: settings.memoryThreshold,
 					limit: settings.memoryLimit,
-				},
-			);
+				}),
+				new Promise<null>((resolve) =>
+					setTimeout(() => resolve(null), 5000),
+				),
+			]);
 
-			memories = memoriesResponse.results.map(
-				(result) => result.memory ?? result.chunk ?? "No memory content",
-			);
+			if (memoriesResponse) {
+				memories = memoriesResponse.results.map(
+					(result) => result.memory ?? result.chunk ?? "No memory content",
+				);
+			}
 		} catch (e) {
 			console.error("Supermemory search failed, continuing without memories", e);
 		}
