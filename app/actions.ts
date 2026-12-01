@@ -37,6 +37,26 @@ interface TavilyResponse {
 // Map Tavily's result shape onto the app's existing BingResults shape so
 // the chat route and the WebReferences UI keep working unchanged.
 // Tavily even returns a favicon per result, which the UI uses.
+// Re-rank so results that actually match the whole query come first.
+// Tavily can return results that only match part of a name (Justin's
+// 2026-11-30 report: "Justin kernel" returned Justin Grant / Justin
+// Ekstrom / Justin Kent Clouser — other people who share the first
+// name). A result whose title + snippet contains every significant word
+// of the query outranks one that only matches some of them; ties keep
+// Tavily's order (Array.sort is stable), so this only ever promotes
+// better matches, never drops a result.
+const QUERY_STOPWORDS = new Set([
+	"the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "for",
+	"is", "are", "was", "were", "who", "what", "where", "when", "why",
+	"how", "do", "does", "did", "can", "could", "should", "would",
+	"best", "near", "by", "with", "from",
+]);
+const significantQueryWords = (query: string) =>
+	query
+		.toLowerCase()
+		.split(/[^a-z0-9]+/)
+		.filter((w) => w.length > 1 && !QUERY_STOPWORDS.has(w));
+
 const toBingResults = (query: string, data: TavilyResponse): BingResults => {
 	// Tavily's images are query-level, not per-result; hand them out in
 	// order so source cards can show a picture when one exists.
@@ -80,6 +100,16 @@ const toBingResults = (query: string, data: TavilyResponse): BingResults => {
 			thumbnail: images[index] ? { src: images[index] } : undefined,
 		};
 	});
+
+	// Promote the results that match the whole query (see above).
+	const words = significantQueryWords(query);
+	if (words.length > 0) {
+		const matchCount = (r: (typeof results)[number]) => {
+			const text = `${r.title} ${r.description}`.toLowerCase();
+			return words.filter((w) => text.includes(w)).length;
+		};
+		results.sort((a, b) => matchCount(b) - matchCount(a));
+	}
 
 	return {
 		query: { original: query } as BingResults["query"],
