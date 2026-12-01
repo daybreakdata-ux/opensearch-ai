@@ -1001,7 +1001,7 @@ function ChatPage({ user }: { user: Session | null }) {
                       onChange={(e) => setFollowUpInput(e.target.value)}
                       rows={1}
                       placeholder="Ask a follow-up…"
-                      className="rounded-xl border border-blue-500/50 dark:border-purple-500/50 p-3 bg-white bg-opacity-80 dark:bg-neutral-900 dark:bg-opacity-90 backdrop-blur-xl text-sm w-full resize-none"
+                      className="rounded-xl border border-blue-500/50 dark:border-cyan-400/50 p-3 bg-white bg-opacity-80 dark:bg-neutral-900 dark:bg-opacity-90 backdrop-blur-xl text-sm w-full resize-none"
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey) submitFollowUp(e);
                       }}
@@ -1105,11 +1105,6 @@ function ChatPage({ user }: { user: Session | null }) {
           ) : (
             <div className="flex flex-col gap-4 w-full items-center justify-center -mt-40">
               <Globe dark={isDark} />
-              {/* The heading above the search bar is the tagline, not the
-                  app name (Justin's 2026-11-30 request). Sized down from
-                  text-4xl so the longer phrase fits on a phone. */}
-              <div className="text-2xl md:text-4xl font-light text-center">The answer to everything...</div>
-
               {user && user.user ? (
                 <form
                   id="search-form"
@@ -1127,7 +1122,7 @@ function ChatPage({ user }: { user: Session | null }) {
                     name="query"
                     rows={1}
                     placeholder="What would you like to know?"
-                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-purple-500/50 p-4 pr-24 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white placeholder-neutral-600 dark:placeholder-neutral-300 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto no-scrollbar ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
+                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-cyan-400/50 p-4 pr-24 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white placeholder-neutral-600 dark:placeholder-neutral-300 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto no-scrollbar ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
                       }`}
                     disabled={isSearching}
                     //   keydown listener to submit form on enter
@@ -1242,9 +1237,14 @@ function ChatPage({ user }: { user: Session | null }) {
                   <ThinkingSteps stage={0} />
                 </div>
               )}
-              {/* Location info lives at the bottom of the home page now (Justin's 2026-11-30 request), not under the search box. */}
+              {/* Location info is pinned to the very bottom of the home
+                  page (Justin's 2026-12-01 request). It is absolute
+                  against the 100dvh page wrapper, so it sits at the
+                  physical bottom of the screen, not just last in the
+                  centered stack. The menu opens upward from it. */}
               {user && user.user && effectiveLocation && (
-                <div className="relative">
+                <div className="absolute bottom-4 left-0 right-0 flex justify-center">
+                  <div className="relative">
                   <div className="flex items-center gap-2">
                     <p className="text-base font-medium text-neutral-700 dark:text-neutral-200">
                       Near {effectiveLocation}
@@ -1284,7 +1284,7 @@ function ChatPage({ user }: { user: Session | null }) {
                         onClick={() => setShowLocationMenu(false)}
                         className="fixed inset-0 z-20 cursor-default"
                       />
-                      <div className="absolute left-0 top-full mt-2 z-30 w-64 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-3 flex flex-col gap-2">
+                      <div className="absolute left-0 bottom-full mb-2 z-30 w-64 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-3 flex flex-col gap-2">
                         <p className="text-xs font-semibold">
                           Precise location
                         </p>
@@ -1340,6 +1340,7 @@ function ChatPage({ user }: { user: Session | null }) {
                       </div>
                     </>
                   )}
+                  </div>
                 </div>
               )}
             </div>
