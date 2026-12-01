@@ -4,13 +4,13 @@ import React, { useEffect } from 'react';
 
 const generateRandomKeyframes = (name: string) => {
   // Each stop is a random point on the screen, and the blob is CENTERED
-  // on it (the -120px is half the 240px blob). Before this fix the
+  // on it (the -100px is half the 200px blob). Before this fix the
   // translate put the blob's top-left corner on the point, so every
   // blob's centre sat 250px down-and-right of its point and the whole
   // gradient heavily favoured the bottom-right of the screen
   // (Justin's 2026-12-01 report).
   const randomPoint = () =>
-    `calc(${Math.random() * 100}vw - 120px), calc(${Math.random() * 100}vh - 120px)`;
+    `calc(${Math.random() * 100}vw - 100px), calc(${Math.random() * 100}vh - 100px)`;
 
   const startEndPosition = randomPoint();
   const midPosition1 = randomPoint();
@@ -72,27 +72,23 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
   // The blob's starting spot is a random point too, centred the same
   // way (see generateRandomKeyframes).
   const randomPosition = () =>
-    `calc(${Math.random() * 100}vw - 120px), calc(${Math.random() * 100}vh - 120px)`;
+    `calc(${Math.random() * 100}vw - 100px), calc(${Math.random() * 100}vh - 100px)`;
 
-  // Light mode: DARKER, deeper blobs (Justin's 2026-12-01 request —
-  // the pastels were too washed out). Same hues as before, just the
-  // deeper 500/600 shades instead of the light 200/300 pastels.
-  // Dark mode: cyan-forward glows that read on a near-black background
-  // (Justin's 2026-12-01 request — more cyan in dark mode; the
-  // purples are gone). A deep blue, a sky blue and a greener teal are
-  // in there too so it does not read as one solid cyan wash (his
-  // 2026-12-01 report). No orange anywhere.
+  // Only FOUR blobs now (Justin's 2026-12-01 request — "less blob in
+  // general"). Seven blobs at 240px still dominated the whole
+  // background. Four small blobs drifting very slowly is ambient, not
+  // a rave. Each mode gets four DISTINCT colours, so the gradient
+  // reads as separate hues instead of one wash.
+  // Dark mode: cyan (brand), deep blue, emerald green, indigo — four
+  // distinct hues, not all the same shade of cyan (his 2026-12-01
+  // report — too much of the dark gradient was one cyan).
+  // Light mode: deep, rich colours like dark mode (his 2026-12-01
+  // request). The pastels were "incredibly pasty and girly" — no
+  // pink, no light purple, no pastels at all. These are the deep
+  // 700/800 shades: deep blue, deep teal, deep cyan, deep indigo.
   const palette = dark
-    ? [
-        '#22D3EE', // cyan (brand)
-        '#06B6D4', // cyan
-        '#0891B2', // deep cyan
-        '#2DD4BF', // teal (greener — breaks up the cyan)
-        '#1E40AF', // deep blue (contrast)
-        '#38BDF8', // sky blue
-        '#0E7490', // teal
-      ]
-    : ['#3B82F6', '#22C55E', '#0EA5E9', '#6366F1', '#9333EA', '#14B8A6', '#06B6D4'];
+    ? ['#22D3EE', '#1E40AF', '#059669', '#4338CA']
+    : ['#1E40AF', '#0F766E', '#0891B2', '#3730A3'];
   const blend = dark ? 'mix-blend-screen' : 'mix-blend-color';
 
   return (
@@ -106,17 +102,22 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
         <Blob
           key={color}
           color={color}
-          className={`w-[240px] h-[240px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
+          className={`w-[200px] h-[200px] blur-3xl scale-75 md:scale-100 ${i === 0 && !dark ? 'mix-blend-multiply' : blend}`}
           animationName={`animateBlob${(i % 5) + 1}`}
-          duration={`${12 + i * 3}s`}
+          // SLOW and ambient (Justin's 2026-12-01 request — "slow and
+          // ambient, not like a rave of lights"). A full drift cycle
+          // takes 60–105 seconds now, not 12–30. The blobs barely
+          // move; they breathe.
+          duration={`${60 + i * 15}s`}
           initialPosition={randomPosition()}
-          // 0.6, not 1: at full opacity the 7 blobs covered the whole
+          // 0.6, not 1: at full opacity the blobs covered the whole
           // screen and the dark background never showed (Justin's
           // 2026-12-01 report — the gradient was overwhelming). The
-          // blobs are 240px now (were 500, then 400, then 340) because
-          // they still dominated the entire background, especially in
-          // dark mode (his 2026-12-01 request). The settled (results)
-          // dimming to 0.12 is unchanged.
+          // blobs are 200px now (were 500, then 400, then 340, then
+          // 240) and there are only four of them, because they still
+          // dominated the entire background (his 2026-12-01 request —
+          // "less blob in general"). The settled (results) dimming to
+          // 0.12 is unchanged.
           opacity={settled ? 0.12 : 0.6}
         />
       ))}
