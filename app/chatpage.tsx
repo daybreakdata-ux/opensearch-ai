@@ -1105,8 +1105,48 @@ function ChatPage({ user }: { user: Session | null }) {
                   <p className="text-center mt-1">Sign in with Google</p>
                 </button>
               )}
+              {installPrompt && !isInstalled && (
+                <button
+                  type="button"
+                  onClick={promptInstall}
+                  className="flex items-center gap-2 rounded-full bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-sm shadow-lg"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  Install app
+                </button>
+              )}
+              {/* Recent searches: tap one to run it again (Justin's
+                  2026-11-30 request). Stored on the device only, newest
+                  first, capped at 6. Hidden while a search is running. */}
+              {!isSearching && recentSearches.length > 0 && (
+                <div className="flex flex-wrap gap-2 max-w-xl w-full justify-center px-1">
+                  {recentSearches.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => {
+                        setInput(q);
+                        fetchSearch(q);
+                      }}
+                      className="rounded-full border border-neutral-300 dark:border-neutral-600 bg-white/50 dark:bg-white/10 px-3 py-1.5 text-sm text-neutral-700 dark:text-neutral-200"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {isSearching && (
+                <div className="w-full max-w-xl flex justify-start px-1">
+                  <ThinkingSteps stage={0} />
+                </div>
+              )}
+              {/* Location info lives at the bottom of the home page now (Justin's 2026-11-30 request), not under the search box. */}
               {user && user.user && effectiveLocation && (
-                <div className="relative -mt-2">
+                <div className="relative">
                   <div className="flex items-center gap-2">
                     <p className="text-base font-medium text-neutral-700 dark:text-neutral-200">
                       Near {effectiveLocation}
@@ -1202,45 +1242,6 @@ function ChatPage({ user }: { user: Session | null }) {
                       </div>
                     </>
                   )}
-                </div>
-              )}
-              {installPrompt && !isInstalled && (
-                <button
-                  type="button"
-                  onClick={promptInstall}
-                  className="flex items-center gap-2 rounded-full bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-sm shadow-lg"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="7 10 12 15 17 10" />
-                    <line x1="12" y1="15" x2="12" y2="3" />
-                  </svg>
-                  Install app
-                </button>
-              )}
-              {/* Recent searches: tap one to run it again (Justin's
-                  2026-11-30 request). Stored on the device only, newest
-                  first, capped at 6. Hidden while a search is running. */}
-              {!isSearching && recentSearches.length > 0 && (
-                <div className="flex flex-wrap gap-2 max-w-xl w-full justify-center px-1">
-                  {recentSearches.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => {
-                        setInput(q);
-                        fetchSearch(q);
-                      }}
-                      className="rounded-full border border-neutral-300 dark:border-neutral-600 bg-white/50 dark:bg-white/10 px-3 py-1.5 text-sm text-neutral-700 dark:text-neutral-200"
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {isSearching && (
-                <div className="w-full max-w-xl flex justify-start px-1">
-                  <ThinkingSteps stage={0} />
                 </div>
               )}
             </div>
