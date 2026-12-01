@@ -74,6 +74,35 @@ function ChatPage({ user }: { user: Session | null }) {
     useState<BingResults | null>(null);
   const [isSearching, setIsSearching] = useState(false);
 
+  // Voice search, recent searches, copy/share (Justin's 2026-11-30
+  // requests): the mic uses the Web Speech API (Chrome on Android);
+  // recent searches live in localStorage, newest first, capped at 6.
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setVoiceSupported(
+      typeof window !== "undefined" &&
+        !!(
+          (window as any).SpeechRecognition ||
+          (window as any).webkitSpeechRecognition
+        ),
+    );
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("orion-recent-searches") ?? "[]",
+      );
+      if (Array.isArray(saved)) {
+        setRecentSearches(
+          saved.filter((q) => typeof q === "string").slice(0, 6),
+        );
+      }
+    } catch {
+      // corrupted entry — start fresh
+    }
+  }, []);
+
   const searchParams = useSearchParams();
   const router = useRouter();
   const initialQuery = searchParams.get("q") ?? "";
@@ -373,6 +402,20 @@ function ChatPage({ user }: { user: Session | null }) {
       // showed a stuck "Searching the web..." for a search that was
       // already finished (Justin's 2026-11-30 report).
       setIsSearching(false);
+      // Remember this search for the quick-tap chips on the home page
+      // (newest first, deduped, capped at 6).
+      setRecentSearches((prev) => {
+        const next = [
+          query,
+          ...prev.filter((q) => q.toLowerCase() !== query.toLowerCase()),
+        ].slice(0, 6);
+        try {
+          localStorage.setItem("orion-recent-searches", JSON.stringify(next));
+        } catch {
+          // storage full or blocked — the chips just don't persist
+        }
+        return next;
+      });
 
       // Put the query in the URL so the phone's back button has somewhere
       // to go back to: back pops this entry and the popstate handler below
@@ -438,6 +481,66 @@ function ChatPage({ user }: { user: Session | null }) {
     setMessages([]);
     setInput("");
     router.push("/", { scroll: false });
+  };
+
+  // Voice search (Justin's 2026-11-30 request): speak a question and it
+  // is transcribed into the search box and run. Web Speech API, which
+  // Chrome on Android supports; the mic button only renders when the
+  // browser has it.
+  const startVoiceSearch = () => {
+    const SR =
+      (window as any).SpeechRecognition ||
+      (window as any).webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    setIsListening(true);
+    rec.onresult = (e: any) => {
+      const text: string = e.results?.[0]?.[0]?.transcript ?? "";
+      setIsListening(false);
+      if (text.trim()) {
+        setInput(text.trim());
+        fetchSearch(text.trim());
+      }
+    };
+    rec.onerror = () => setIsListening(false);
+    rec.onend = () => setIsListening(false);
+    try {
+      rec.start();
+    } catch {
+      setIsListening(false);
+    }
+  };
+
+  // The latest assistant message, for the copy/share buttons.
+  const latestAnswer =
+    [...messages].reverse().find((m) => m.role === "assistant")?.content ??
+    "";
+
+  const copyAnswer = async () => {
+    if (!latestAnswer) return;
+    try {
+      await navigator.clipboard.writeText(latestAnswer);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // clipboard blocked — nothing to show
+    }
+  };
+
+  const shareAnswer = async () => {
+    if (!latestAnswer) return;
+    if ((navigator as any).share) {
+      try {
+        await (navigator as any).share({ title: "Orion", text: latestAnswer });
+      } catch {
+        // user dismissed the share sheet
+      }
+    } else {
+      copyAnswer();
+    }
   };
 
   useEffect(() => {
@@ -791,6 +894,20 @@ function ChatPage({ user }: { user: Session | null }) {
                 <div className="w-full max-w-3xl rounded-xl border border-red-300 bg-red-50 dark:bg-red-950 dark:border-red-800 p-4 text-sm">
                   The answer didn&apos;t come through — the AI service is busy right now.
                   Your source links are below; try the search again in a moment.
+                  {/* Retry: re-runs the same search (Justin's 2026-11-30
+                      request) instead of leaving a dead end. */}
+                  <div className="mt-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const q = searchResultsData.query?.original;
+                        if (q) fetchSearch(q);
+                      }}
+                      className="rounded-full bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-sm"
+                    >
+                      Try again
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -838,6 +955,39 @@ function ChatPage({ user }: { user: Session | null }) {
                   </svg>
                   Follow up
                 </button>
+                {/* Copy / share the answer (Justin's 2026-11-30 request):
+                    copy puts the answer text on the clipboard, share opens
+                    the system share sheet (falls back to copy where the
+                    share sheet is unavailable). */}
+                {latestAnswer && !isChatLoading && (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={copyAnswer}
+                      className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm shadow flex items-center gap-1.5"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      {copied ? "Copied" : "Copy"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={shareAnswer}
+                      className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm shadow flex items-center gap-1.5"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="18" cy="5" r="3" />
+                        <circle cx="6" cy="12" r="3" />
+                        <circle cx="18" cy="19" r="3" />
+                        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                      </svg>
+                      Share
+                    </button>
+                  </div>
+                )}
               </div>
 
               </div>
@@ -873,7 +1023,7 @@ function ChatPage({ user }: { user: Session | null }) {
                     name="query"
                     rows={1}
                     placeholder="What would you like to know?"
-                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-purple-500/50 p-4 pr-14 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white placeholder-neutral-600 dark:placeholder-neutral-300 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto no-scrollbar ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
+                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-purple-500/50 p-4 pr-24 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white placeholder-neutral-600 dark:placeholder-neutral-300 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto no-scrollbar ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
                       }`}
                     disabled={isSearching}
                     //   keydown listener to submit form on enter
@@ -883,6 +1033,38 @@ function ChatPage({ user }: { user: Session | null }) {
                       }
                     }}
                   />
+
+                  {/* Voice search: mic sits left of the send button.
+                      Only renders when the browser supports speech
+                      recognition; while listening it turns red and pulses. */}
+                  {voiceSupported && (
+                    <button
+                      type="button"
+                      onClick={startVoiceSearch}
+                      aria-label={isListening ? "Listening…" : "Search by voice"}
+                      title={isListening ? "Listening…" : "Search by voice"}
+                      disabled={isSearching}
+                      className={`absolute top-1/2 -translate-y-1/2 right-14 rounded-lg p-2 disabled:opacity-50 disabled:cursor-not-allowed ${isListening
+                        ? "bg-red-500 text-white animate-pulse"
+                        : "text-neutral-600 dark:text-neutral-300"
+                        }`}
+                    >
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        strokeWidth={1.5}
+                        stroke="currentColor"
+                        className="size-6"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 0 3-3V4.5a3 3 0 1 0-6 0v8.25a3 3 0 0 0 3 3Z"
+                        />
+                      </svg>
+                    </button>
+                  )}
 
                   <button
                     type="submit"
@@ -1035,6 +1217,26 @@ function ChatPage({ user }: { user: Session | null }) {
                   </svg>
                   Install app
                 </button>
+              )}
+              {/* Recent searches: tap one to run it again (Justin's
+                  2026-11-30 request). Stored on the device only, newest
+                  first, capped at 6. Hidden while a search is running. */}
+              {!isSearching && recentSearches.length > 0 && (
+                <div className="flex flex-wrap gap-2 max-w-xl w-full justify-center px-1">
+                  {recentSearches.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => {
+                        setInput(q);
+                        fetchSearch(q);
+                      }}
+                      className="rounded-full border border-neutral-300 dark:border-neutral-600 bg-white/50 dark:bg-white/10 px-3 py-1.5 text-sm text-neutral-700 dark:text-neutral-200"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
               )}
               {isSearching && (
                 <div className="w-full max-w-xl flex justify-start px-1">
