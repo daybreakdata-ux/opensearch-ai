@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-img-element */
+import { useState } from "react";
 import {
 	Credenza,
 	CredenzaContent,
@@ -8,6 +9,30 @@ import {
 	CredenzaTrigger,
 } from "@/components/ui/credenza";
 import DOMPurify from "dompurify";
+
+// A source thumbnail that quietly disappears when its URL is broken
+// instead of showing a broken-image icon (Justin's 2026-11-30 report:
+// the images bar had broken links). Tavily hands out query-level image
+// URLs that do not always resolve, so a dead one just drops out.
+function SourceImage({ src, alt }: { src: string; alt: string }) {
+	const [broken, setBroken] = useState(false);
+	if (broken) return null;
+	return (
+		<a
+			href={src}
+			target="_blank"
+			rel="noopener noreferrer"
+			className="shrink-0"
+		>
+			<img
+				src={src}
+				alt={alt}
+				className="w-24 h-24 object-cover rounded"
+				onError={() => setBroken(true)}
+			/>
+		</a>
+	);
+}
 
 export default function WebReferences({
 	searchResults,
@@ -36,19 +61,11 @@ export default function WebReferences({
 							if (!src) return null;
 
 							return (
-								<a
+								<SourceImage
 									key={item.url}
-									href={src}
-									target="_blank"
-									rel="noopener noreferrer"
-									className="shrink-0"
-								>
-									<img
-										src={src}
-										alt={item.description}
-										className="w-24 h-24 object-cover rounded"
-									/>
-								</a>
+									src={src}
+									alt={item.description}
+								/>
 							);
 						})}
 						{searchResults.web.results.length > 4 && (
@@ -91,6 +108,9 @@ export default function WebReferences({
 														src={item.meta_url.favicon}
 														alt=""
 														className="w-4 h-4 object-cover rounded"
+														onError={(e) => {
+															e.currentTarget.style.display = "none";
+														}}
 													/>
 												) : null}
 												<h2 className="font-semibold line-clamp-2 text-sm text-neutral-500 dark:text-neutral-100">
@@ -145,6 +165,9 @@ export default function WebReferences({
 											src={item.meta_url.favicon}
 											alt=""
 											className="w-4 h-4 object-cover rounded"
+											onError={(e) => {
+												e.currentTarget.style.display = "none";
+											}}
 										/>
 									) : null}
 									<p>{extractDomain(item.url)}</p>
