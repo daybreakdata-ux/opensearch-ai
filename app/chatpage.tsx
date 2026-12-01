@@ -512,7 +512,6 @@ function ChatPage({ user }: { user: Session | null }) {
                       <Image
                         src={logo}
                         alt="Orion Logo"
-                        className="invert dark:invert-0"
                         width={60}
                         height={60}
                         priority
@@ -732,6 +731,13 @@ function ChatPage({ user }: { user: Session | null }) {
               <div className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1">
               {messages.length === 0 ? (
                 <div className="flex gap-4 font-bold text-2xl">
+                  <Image
+                    src={logo}
+                    alt="Orion"
+                    width={40}
+                    height={32}
+                    className="shrink-0 mt-1"
+                  />
                   <span>{searchResultsData.query?.original}</span>
                 </div>
               ) : (
@@ -739,10 +745,15 @@ function ChatPage({ user }: { user: Session | null }) {
                   <div key={`message-${i}`} className="w-full max-w-3xl flex flex-col gap-2">
                     {message.role === 'user' ? (
                       <div className="flex gap-4 font-bold text-2xl">
-                        <img
-                          src={user?.user?.image ?? '/user-placeholder.svg'}
-                          className="rounded-full w-10 h-10 border-2 border-primary-foreground"
-                          alt="User profile picture"
+                        {/* The query carries the Orion mark, not the
+                            signed-in Google account's profile picture
+                            (Justin's 2026-11-30 request). */}
+                        <Image
+                          src={logo}
+                          alt="Orion"
+                          width={40}
+                          height={32}
+                          className="shrink-0 mt-1"
                         />
                         <span>{message.content}</span>
                       </div>
