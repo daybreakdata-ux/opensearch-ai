@@ -853,7 +853,10 @@ function ChatPage({ user }: { user: Session | null }) {
           ) : (
             <div className="flex flex-col gap-4 w-full items-center justify-center -mt-40">
               <Globe dark={isDark} />
-              <div className="text-4xl md:text-6xl">Orion</div>
+              {/* The heading above the search bar is the tagline, not the
+                  app name (Justin's 2026-11-30 request). Sized down from
+                  text-4xl so the longer phrase fits on a phone. */}
+              <div className="text-2xl md:text-4xl font-light text-center">The answer to everything</div>
 
               {user && user.user ? (
                 <form
