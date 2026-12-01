@@ -120,12 +120,14 @@ function ChatPage({ user }: { user: Session | null }) {
     }
     try {
       const savedSize = localStorage.getItem("orion-text-size");
-      if (
-        savedSize === "small" ||
-        savedSize === "medium" ||
-        savedSize === "large"
-      ) {
-        setTextSize(savedSize);
+      // Old values were the words small/medium/large — map them to the
+      // matching number so an earlier choice carries over.
+      if (savedSize === "small") setTextSize(14);
+      else if (savedSize === "medium") setTextSize(16);
+      else if (savedSize === "large") setTextSize(18);
+      else if (savedSize) {
+        const n = parseInt(savedSize, 10);
+        if (Number.isFinite(n) && n >= 8 && n <= 28) setTextSize(n);
       }
     } catch {
       // storage unavailable — keep the default size
@@ -163,25 +165,19 @@ function ChatPage({ user }: { user: Session | null }) {
   // Sources area is collapsible (Justin's 2026-11-30 request). Open by
   // default so nothing changes until he taps the "Sources" header.
   const [sourcesOpen, setSourcesOpen] = useState(true);
-  // Text size for the answer (Justin's 2026-11-30 request): small /
-  // medium / large, picked in the menu and saved on the device.
-  const [textSize, setTextSize] = useState<"small" | "medium" | "large">("medium");
-  const setAndSaveTextSize = (size: "small" | "medium" | "large") => {
-    setTextSize(size);
+  // Text size for the answer (Justin's 2026-12-01 request): a number from
+  // 8 to 28 (px), picked in a dropdown in the menu and saved on the
+  // device. 16 is the default (the old "medium").
+  const [textSize, setTextSize] = useState<number>(16);
+  const setAndSaveTextSize = (size: number) => {
+    const clamped = Math.min(28, Math.max(8, Math.round(size) || 16));
+    setTextSize(clamped);
     try {
-      localStorage.setItem("orion-text-size", size);
+      localStorage.setItem("orion-text-size", String(clamped));
     } catch {
       // storage unavailable — the choice just doesn't persist
     }
   };
-  // Prose size for the answer text, one step down/up from the default on
-  // both phone and desktop.
-  const proseSizeClass =
-    textSize === "small"
-      ? "prose-sm dark:prose-invert lg:prose-base"
-      : textSize === "large"
-        ? "prose-lg dark:prose-invert lg:prose-2xl"
-        : "prose dark:prose-invert lg:prose-xl";
   const [autoLocation, setAutoLocation] = useState<string | null>(null);
   const [locationOverride, setLocationOverride] = useState<string | null>(null);
   const [locationInput, setLocationInput] = useState("");
@@ -672,7 +668,7 @@ function ChatPage({ user }: { user: Session | null }) {
                       />
                     </div>
                     <div className='space-y-0.5 '>
-                      <h1 className='text-4xl font-light leading-none whitespace-nowrap'>Orion</h1>
+                      <h1 className='text-4xl font-black leading-none whitespace-nowrap'>Orion</h1>
                       <h1 className='text-base ml-0.5 tracking-widest font-light font-sans leading-none text-muted-foreground'>by Daybreak Digital</h1>
                     </div>
                   </a>
@@ -840,30 +836,33 @@ function ChatPage({ user }: { user: Session | null }) {
                       >
                         {isDark ? 'Switch to light mode' : 'Switch to dark mode'}
                       </button>
-                      {/* Text size for the answer (Justin's 2026-11-30
-                          request): small / medium / large, saved on the
-                          device. The menu stays open so he can try each. */}
+                      {/* Text size for the answer (Justin's 2026-12-01
+                          request): a dropdown with numbers 8–28, saved on
+                          the device. The menu stays open so he can try a
+                          size and see it apply. */}
                       <div className="border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex flex-col gap-2">
-                        <p className="text-xs font-semibold text-muted-foreground">
+                        <label
+                          htmlFor="orion-text-size"
+                          className="text-xs font-semibold text-muted-foreground"
+                        >
                           Text size
-                        </p>
-                        <div className="flex gap-2">
-                          {(["small", "medium", "large"] as const).map(
-                            (size) => (
-                              <button
-                                key={size}
-                                onClick={() => setAndSaveTextSize(size)}
-                                className={
-                                  textSize === size
-                                    ? "rounded-md bg-black text-white dark:bg-white dark:text-black px-3 py-1.5 text-sm capitalize"
-                                    : "rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm capitalize"
-                                }
-                              >
-                                {size}
-                              </button>
+                        </label>
+                        <select
+                          id="orion-text-size"
+                          value={textSize}
+                          onChange={(e) =>
+                            setAndSaveTextSize(parseInt(e.target.value, 10))
+                          }
+                          className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent p-2 text-sm w-full"
+                        >
+                          {Array.from({ length: 21 }, (_, i) => 8 + i).map(
+                            (n) => (
+                              <option key={n} value={n}>
+                                {n}
+                              </option>
                             ),
                           )}
-                        </div>
+                        </select>
                       </div>
                       <div className="border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex flex-col gap-2">
                         <p className="text-xs font-semibold text-muted-foreground">
@@ -938,7 +937,11 @@ function ChatPage({ user }: { user: Session | null }) {
                       </div>
                     ) : (
                       <div>
-                        <div className={proseSizeClass} key={message.id}>
+                        <div
+                          className="prose dark:prose-invert"
+                          style={{ fontSize: textSize }}
+                          key={message.id}
+                        >
                           <Markdown>{message.content}</Markdown>
                         </div>
 
@@ -1015,55 +1018,72 @@ function ChatPage({ user }: { user: Session | null }) {
                     </button>
                   </form>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setShowFollowUp((v) => !v)}
-                  className="rounded-full bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-sm shadow-lg flex items-center gap-2"
-                >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                    aria-hidden="true"
+                {/* One action row (Justin's 2026-12-01 request, suggestion
+                    #4): Follow up, Copy, Share and New search in a single
+                    row instead of stacked. New search (#2) goes back to a
+                    fresh search in one tap. */}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowFollowUp((v) => !v)}
+                    className="rounded-full bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-sm shadow-lg flex items-center gap-2"
                   >
-                    <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" />
-                  </svg>
-                  Follow up
-                </button>
-                {/* Copy / share the answer (Justin's 2026-11-30 request):
-                    copy puts the answer text on the clipboard, share opens
-                    the system share sheet (falls back to copy where the
-                    share sheet is unavailable). */}
-                {latestAnswer && !isChatLoading && (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={copyAnswer}
-                      className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm shadow flex items-center gap-1.5"
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
                     >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                      </svg>
-                      {copied ? "Copied" : "Copy"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={shareAnswer}
-                      className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm shadow flex items-center gap-1.5"
-                    >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <circle cx="18" cy="5" r="3" />
-                        <circle cx="6" cy="12" r="3" />
-                        <circle cx="18" cy="19" r="3" />
-                        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
-                        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
-                      </svg>
-                      Share
-                    </button>
-                  </div>
-                )}
+                      <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" />
+                    </svg>
+                    Follow up
+                  </button>
+                  {/* Copy / share the answer (Justin's 2026-11-30 request):
+                      copy puts the answer text on the clipboard, share opens
+                      the system share sheet (falls back to copy where the
+                      share sheet is unavailable). */}
+                  {latestAnswer && !isChatLoading && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={copyAnswer}
+                        className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm shadow flex items-center gap-1.5"
+                      >
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                        {copied ? "Copied" : "Copy"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={shareAnswer}
+                        className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm shadow flex items-center gap-1.5"
+                      >
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <circle cx="18" cy="5" r="3" />
+                          <circle cx="6" cy="12" r="3" />
+                          <circle cx="18" cy="19" r="3" />
+                          <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                          <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                        </svg>
+                        Share
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={goHome}
+                    className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm shadow flex items-center gap-1.5"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="11" cy="11" r="8" />
+                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                    </svg>
+                    New search
+                  </button>
+                </div>
               </div>
 
               </div>
@@ -1122,7 +1142,7 @@ function ChatPage({ user }: { user: Session | null }) {
                     name="query"
                     rows={1}
                     placeholder="What would you like to know?"
-                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-cyan-400/50 p-4 pr-24 bg-white bg-opacity-30 dark:bg-white dark:bg-opacity-10 dark:text-white placeholder-neutral-600 dark:placeholder-neutral-300 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto no-scrollbar ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
+                    className={`rounded-xl font-sans max-w-xl w-full border border-blue-500/50 dark:border-cyan-400/50 p-4 pr-24 bg-white/80 dark:bg-neutral-900/80 dark:text-white placeholder-neutral-600 dark:placeholder-neutral-300 backdrop-blur-xl min-h-[52px] resize-none overflow-y-auto no-scrollbar ${isSearching ? 'opacity-50 cursor-not-allowed' : ''
                       }`}
                     disabled={isSearching}
                     //   keydown listener to submit form on enter
