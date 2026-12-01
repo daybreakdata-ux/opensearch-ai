@@ -62,9 +62,9 @@ export const DEFAULT_SETTINGS: AdminSettings = {
 	tavilySearchDepth: "advanced",
 	tavilyIncludeImages: true,
 	thinkingSteps: [
-		"Searching the web",
-		"Checking your saved memories",
-		"Writing the answer",
+		"Searching the web for the best sources",
+		"Checking what I remember",
+		"Writing your answer",
 	],
 };
 
