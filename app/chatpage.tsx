@@ -86,7 +86,10 @@ function ChatPage({ user }: { user: Session | null }) {
     setInput,
     isLoading: isChatLoading,
     error: chatError,
-  } = useChat();
+  // The chat route returns a plain-text stream (streamProtocol "text"):
+  // the answer is generated with a per-model fallback loop, so a dead
+  // model fails fast and the next one answers instead of hanging.
+  } = useChat({ streamProtocol: "text" });
 
   const [customUserMemory, setCustomUserMemory] = useState<string | null>(null);
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
