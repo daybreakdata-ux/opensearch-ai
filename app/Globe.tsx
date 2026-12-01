@@ -52,18 +52,22 @@ function Globe({ dark = false }: { dark?: boolean }) {
       height: size * 2,
       phi: 0,
       theta: 0,
-      dark: dark ? 1 : 0,
+      dark: dark ? 0 : 1,
       diffuse: 1.2,
       mapSamples: 16000,
       // The globe itself is white in both modes (Justin's correction
       // 2026-11-30: white globe, not a white disc behind a dark globe).
       // The glow around it is white too (his 2026-11-30 request — the
-      // purple glow had to go); the markers are cyan in both modes now
+      // purple glow had to go). The markers are cyan in both modes
       // (his 2026-12-01 request — more cyan in dark mode), and cyan
       // reads on white.
+      // SWAPPED (Justin's 2026-12-01 request): dark mode shows the
+      // globe light mode used to show, and light mode shows the one
+      // dark mode used to show — the cobe `dark` flag, the opacity and
+      // the marker shade are all inverted from the app theme.
       mapBrightness: 6,
       baseColor: [1, 1, 1],
-      markerColor: dark ? [0.13, 0.83, 0.93] : [0.1, 0.8, 1],
+      markerColor: dark ? [0.1, 0.8, 1] : [0.13, 0.83, 0.93],
       glowColor: [1, 1, 1],
       markers: [
         // longitude latitude
@@ -71,7 +75,7 @@ function Globe({ dark = false }: { dark?: boolean }) {
         { location: [40.7128, -74.006], size: 0.1 },
       ],
       scale: 1,
-      opacity: dark ? 0.75 : 0.5,
+      opacity: dark ? 0.5 : 0.75,
       onRender: (state) => {
         // Called on every animation frame.
         // `state` will be an empty object, return updated params.
