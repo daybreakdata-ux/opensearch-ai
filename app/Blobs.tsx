@@ -66,18 +66,18 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
   const randomPosition = () =>
     `${Math.random() * 100}vw, ${Math.random() * 100}vh`;
 
-  // Light mode: bright pastel blobs. Dark mode: grey, purple, blue and
-  // teal glows that read on a near-black background. No orange anywhere
-  // (Justin's request 2026-11-30 — the orange blob dominated the page).
+  // Light mode: bright pastel blobs. Dark mode: cyan-forward glows that
+  // read on a near-black background (Justin's 2026-12-01 request — more
+  // cyan in dark mode; the purples are gone). No orange anywhere.
   const palette = dark
     ? [
-        '#52525B', // grey
-        '#2563EB', // blue
-        '#7C3AED', // purple
-        '#3F3F46', // dark grey
+        '#22D3EE', // cyan (brand)
+        '#06B6D4', // cyan
+        '#0891B2', // deep cyan
         '#0E7490', // teal
-        '#4C1D95', // deep purple
-        '#6D28D9', // violet
+        '#67E8F9', // light cyan
+        '#2563EB', // blue (one, for depth)
+        '#52525B', // grey (one neutral)
       ]
     : ['#93C5FD', '#98FB98', '#87CEFA', '#A5B4FC', '#BA55D3', '#40E0D0', '#67E8F9'];
   const blend = dark ? 'mix-blend-screen' : 'mix-blend-color';
