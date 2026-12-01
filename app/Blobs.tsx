@@ -30,7 +30,11 @@ const Blob: React.FC<{
   initialPosition: string;
   settled?: boolean;
   edgePosition?: string;
-}> = ({ color, className, animationName, duration, initialPosition, settled, edgePosition }) => {
+  edgeAxis?: "X" | "Y";
+  driftDuration?: string;
+  fadeDuration?: string;
+  fadeDelay?: string;
+}> = ({ color, className, animationName, duration, initialPosition, settled, edgePosition, edgeAxis, driftDuration, fadeDuration, fadeDelay }) => {
   return (
     <div
       className={`blob ${className}`}
@@ -38,9 +42,16 @@ const Blob: React.FC<{
         settled
           ? {
               backgroundColor: color,
-              animation: "none",
               transition: "transform 1.5s ease-in-out",
               transform: `translate(${edgePosition})`,
+              // Neon edge glow (Justin's 2026-11-30 request): NOT a crisp
+              // line. Each settled blob keeps gliding along its edge (the
+              // standalone `translate` property, so it composes with the
+              // edge `transform` above) and fades in and out, so the glow
+              // moves around the perimeter in varying intensities, like
+              // the drifting gradient used to — but confined to the edges.
+              animation: `driftEdge${edgeAxis} ${driftDuration} ease-in-out infinite alternate, glowFade ${fadeDuration} ease-in-out infinite`,
+              animationDelay: `0s, ${fadeDelay}`,
             }
           : {
               backgroundColor: color,
@@ -76,6 +87,23 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
       ${generateRandomKeyframes('animateBlob3')}
       ${generateRandomKeyframes('animateBlob4')}
       ${generateRandomKeyframes('animateBlob5')}
+      /* Settled edge glow: blobs slide along their edge (top/bottom slide
+         sideways, left/right slide up and down) and fade in and out, each
+         on its own slow rhythm. The translate property animates
+         independently of the edge transform, so the glide to the edge
+         still works. */
+      @keyframes driftEdgeX {
+        from { translate: -16vw 0; }
+        to { translate: 16vw 0; }
+      }
+      @keyframes driftEdgeY {
+        from { translate: 0 -14vh; }
+        to { translate: 0 14vh; }
+      }
+      @keyframes glowFade {
+        0%, 100% { opacity: 0.25; }
+        50% { opacity: 0.7; }
+      }
     `;
     document.head.appendChild(style);
 
@@ -115,6 +143,14 @@ const Blobs: React.FC<{ dark?: boolean; settled?: boolean }> = ({
           initialPosition={randomPosition()}
           settled={settled}
           edgePosition={EDGE_POSITIONS[i % EDGE_POSITIONS.length]}
+          // Top and bottom blobs (indices 0, 3, 6) slide sideways along
+          // their edge; left and right blobs slide up and down. Each has
+          // its own slow drift and fade rhythm so the glow never sits
+          // still or at one intensity.
+          edgeAxis={i % 3 === 0 ? "X" : "Y"}
+          driftDuration={`${26 + i * 3}s`}
+          fadeDuration={`${7 + (i % 4) * 2}s`}
+          fadeDelay={`${-i * 1.3}s`}
         />
       ))}
     </div>
