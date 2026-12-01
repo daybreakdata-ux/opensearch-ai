@@ -71,6 +71,22 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+  /* Loading indicator dots: a smooth fade-and-grow pulse in sequence
+     (the old bounce felt janky). Brand cyan to match the logo. */
+  .animate-thinking-dot {
+    animation: thinking-dot 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes thinking-dot {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @keyframes chaoticBlob {
