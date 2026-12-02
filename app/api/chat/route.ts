@@ -2,7 +2,6 @@ import { BingResults } from "@/app/types";
 import { auth } from "@/server/auth";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { CoreMessage, generateText, StreamingTextResponse } from "ai";
-import { Supermemory } from "supermemory";
 import {
 	buildSystemPrompt,
 	getSettings,
@@ -12,7 +11,6 @@ import {
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-const supermemoryApiKey = process.env.SUPERMEMORY_API_KEY;
 
 // Gemini models fail with 503 "high demand" under load (seen 2026-11-30
 // on gemini-3.8-flash) and older models get retired outright — on
@@ -50,12 +48,6 @@ const answerWithFallback = async (
 };
 
 
-// Same sanitizer as namespaceFor in app/actions.ts — v5 namespaces must
-// match /^[a-zA-Z0-9_:-]+$/, so a raw email (with @ and .) is rejected.
-// Keep the two in sync: memories are stored under this namespace.
-const namespaceFor = (email: string) =>
-	email.replace(/[^a-zA-Z0-9_:-]/g, "-");
-
 export const POST = async (request: Request): Promise<Response> => {
 	const body = (await request.json()) as {
 		data: BingResults;
@@ -70,10 +62,9 @@ export const POST = async (request: Request): Promise<Response> => {
 		return new Response("Invalid request", { status: 400 });
 	}
 
-	if (!googleApiKey || !supermemoryApiKey) {
+	if (!googleApiKey) {
 		console.error("Missing API keys:", {
 			googleApiKey: !!googleApiKey,
-			supermemoryApiKey: !!supermemoryApiKey,
 		});
 		return new Response("Missing API keys", { status: 500 });
 	}
@@ -89,57 +80,13 @@ export const POST = async (request: Request): Promise<Response> => {
 		apiKey: googleApiKey,
 	});
 
-	const supermemory = new Supermemory({
-		apiKey: supermemoryApiKey,
-	});
-
-	// v5 search: namespace-first, one options object. searchMode "memories"
-	// keeps the old behaviour (learned context only, no source chunks).
-	// Each result carries `memory` (learned fact) and/or `chunk` (source
-	// passage) as plain strings.
-	// Relevance gate (Justin's 2026-11-30 feedback: old searches kept
-	// showing up in every new answer): v5's default threshold is 0.3,
-	// which recalls loosely related memories — past queries about other
-	// topics leaked into unrelated answers. The admin-center threshold
-	// (default 0.6, the old v4 default) only returns memories genuinely
-	// about the current question. The system prompt (also editable in the
-	// admin center) only includes a memory section when something
-	// relevant actually came back — otherwise the model answers only the
-	// current question from the current search results and never mentions
-	// previous searches.
-	// Memories are a bonus, not a blocker: if Supermemory is down or the
-	// search fails, answer from the web results instead of failing the
-	// whole chat (an uncaught throw here used to wipe the results view).
-	// They also must not stall the answer: the lookup is raced against a
-	// 5 s timer (Justin's 2026-11-30 choice), so a slow memory service
-	// can never leave the answer sitting on "Checking your saved
-	// memories..." — it just answers from the web results instead.
-	let memories: string[] = [];
-	if (settings.memoryEnabled) {
-		try {
-			const memoriesResponse = await Promise.race([
-				supermemory.search(namespaceFor(user.user.email), {
-					query: body.input,
-					searchMode: "memories",
-					threshold: settings.memoryThreshold,
-					limit: settings.memoryLimit,
-				}),
-				new Promise<null>((resolve) =>
-					setTimeout(() => resolve(null), 5000),
-				),
-			]);
-
-			if (memoriesResponse) {
-				memories = memoriesResponse.results.map(
-					(result) => result.memory ?? result.chunk ?? "No memory content",
-				);
-			}
-		} catch (e) {
-			console.error("Supermemory search failed, continuing without memories", e);
-		}
-	}
-
-	console.log(memories);
+	// Memory lookup REMOVED (Justin's 2026-12-02 decision): the per-search
+	// Supermemory lookup ran on every search and stalled the answer on
+	// "Checking your saved memories..." for up to 5 s, for a benefit that
+	// was never confirmed in a result. The "Saved memories" viewer/modal
+	// still works (app/actions.ts) — only the automatic per-search
+	// lookup (and the auto-save of each query) is gone. The answer now
+	// comes straight from the web results.
 
 	const resultsText = body.data.web.results
 		.map(
@@ -182,7 +129,6 @@ export const POST = async (request: Request): Promise<Response> => {
 			role: "system",
 			content: buildSystemPrompt(
 				settings,
-				memories,
 				resultsText,
 				body.location ?? body.data.location ?? null,
 			),
