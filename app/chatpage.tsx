@@ -4,6 +4,7 @@
 import React, { useEffect, useRef, useState, FormEvent } from 'react';
 import Blobs from './Blobs';
 import Globe from './Globe';
+import GooeyLoader from './GooeyLoader';
 import { useTheme } from './theme';
 import Image from 'next/image';
 import logo from './assets/logo.svg';
@@ -1550,7 +1551,7 @@ function ChatPage({ user }: { user: Session | null }) {
             </div>
           ) : (
             <div className="flex flex-col gap-4 w-full items-center justify-center -mt-40">
-              <Globe dark={isDark} />
+              <Globe dark={isDark} showArcs={isSearching} />
               {user && user.user ? (
                 <form
                   id="search-form"
@@ -1648,9 +1649,13 @@ function ChatPage({ user }: { user: Session | null }) {
                   <p className="text-center mt-1">Sign in with Google</p>
                 </button>
               )}
+              {/* Gooey loading dots (Justin's 2026-12-02 request): the
+                  thinking-steps text + pulsing dots are gone; while a
+                  search runs, the gooey loader sits underneath the
+                  search bar, centered on the screen. */}
               {isSearching && (
-                <div className="w-full max-w-xl flex justify-start px-1">
-                  <ThinkingSteps stage={0} />
+                <div className="w-full max-w-xl flex justify-center">
+                  <GooeyLoader />
                 </div>
               )}
               {/* Location info is pinned to the very bottom of the home
