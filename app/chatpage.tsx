@@ -26,6 +26,10 @@ import {
 import { useSearchParams, useRouter } from "next/navigation";
 import WebReferences from "@/components/web-references";
 import { getSearchResultsFromMemory } from './actions';
+// (The "Orion" header wordmark is plain text again — reverted
+// 2026-12-01 ~22:30 CST to the original font-black styling from
+// production. The Comfortaa / Montserrat Alternates / traced-SVG
+// wordmark attempts are all gone. The new three-bar icon stays.)
 
 // Replaces the old "Generating..." line. Each step shows ONCE, for the
 // real stage it names — never on a loop (Justin's request 2026-11-30):
@@ -662,7 +666,7 @@ function ChatPage({ user }: { user: Session | null }) {
                       <Image
                         src={logo}
                         alt="Orion Logo"
-                        width={60}
+                        width={43}
                         height={60}
                         priority
                       />
@@ -912,7 +916,7 @@ function ChatPage({ user }: { user: Session | null }) {
                   <Image
                     src={logo}
                     alt="Orion"
-                    width={40}
+                    width={23}
                     height={32}
                     className="shrink-0 mt-1"
                   />
@@ -929,7 +933,7 @@ function ChatPage({ user }: { user: Session | null }) {
                         <Image
                           src={logo}
                           alt="Orion"
-                          width={40}
+                          width={23}
                           height={32}
                           className="shrink-0 mt-1"
                         />
@@ -1258,13 +1262,15 @@ function ChatPage({ user }: { user: Session | null }) {
                 </div>
               )}
               {/* Location info is pinned to the very bottom of the home
-                  page (Justin's 2026-12-01 request). It is absolute
-                  against the 100dvh page wrapper, so it sits at the
-                  physical bottom of the screen, not just last in the
-                  centered stack. The menu opens upward from it. */}
+                  page (Justin's 2026-12-01 request, reaffirmed
+                  2026-12-01 ~22:30 CST: it must stay at the bottom of
+                  the SCREEN without scrolling). It is fixed to the
+                  viewport, not absolute against the page wrapper, so
+                  it never scrolls away. The menu opens upward from it.
+                  Home view only — it is not rendered with results. */}
               {user && user.user && effectiveLocation && (
-                <div className="absolute bottom-4 left-0 right-0 flex justify-center">
-                  <div className="relative">
+                <div className="fixed bottom-4 left-0 right-0 z-10 flex justify-center pointer-events-none">
+                  <div className="relative pointer-events-auto">
                   <div className="flex items-center gap-2">
                     <p className="text-base font-medium text-neutral-700 dark:text-neutral-200">
                       Near {effectiveLocation}
