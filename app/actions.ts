@@ -57,13 +57,39 @@ const significantQueryWords = (query: string) =>
 		.split(/[^a-z0-9]+/)
 		.filter((w) => w.length > 1 && !QUERY_STOPWORDS.has(w));
 
+// A result URL that IS an API endpoint must never reach the user —
+// not as a citation, not in the sources list, not in the verify card,
+// nowhere (Justin's 2026-12-02 rule: an API source reveals how the
+// app functions). An API host (api.example.com), an /api/ path
+// segment, or a versioned /v1/… path is an endpoint, not a page.
+// This is deliberately strict: a docs page that happens to live under
+// /api/ is dropped too, rather than risk exposing a real endpoint.
+// (A page merely ABOUT APIs, like /blog/how-apis-work, has no
+// standalone "api" path segment and is kept.)
+function isApiUrl(rawUrl: string): boolean {
+	let u: URL;
+	try {
+		u = new URL(rawUrl);
+	} catch {
+		return false;
+	}
+	const host = u.hostname.toLowerCase();
+	const path = u.pathname.toLowerCase();
+	if (host.startsWith("api.")) return true;
+	if (/(^|\/)api(\/|$)/.test(path)) return true;
+	if (/^\/v\d+(\/|$)/.test(path)) return true;
+	return false;
+}
+
 const toBingResults = (query: string, data: TavilyResponse): BingResults => {
 	// Tavily's images are query-level, not per-result; hand them out in
 	// order so source cards can show a picture when one exists.
 	const images = (data.images ?? [])
 		.map((img) => (typeof img === "string" ? img : img?.url))
 		.filter((src): src is string => Boolean(src));
-	const results = (data.results ?? []).map((result, index) => {
+	const results = (data.results ?? [])
+		.filter((result) => !isApiUrl(result.url))
+		.map((result, index) => {
 		let hostname = "";
 		let scheme = "https";
 		try {
