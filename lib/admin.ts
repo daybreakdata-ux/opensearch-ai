@@ -63,7 +63,6 @@ export const DEFAULT_SETTINGS: AdminSettings = {
 	tavilyIncludeImages: true,
 	thinkingSteps: [
 		"Searching the web for the best sources",
-		"Checking what I remember",
 		"Writing your answer",
 	],
 };
@@ -136,21 +135,20 @@ export async function saveSettings(input: Partial<AdminSettings>): Promise<boole
 	}
 }
 
-/** Build the effective system prompt for one chat call. */
+/** Build the effective system prompt for one chat call.
+    The per-search memory lookup was removed 2026-12-02 (Justin's
+    decision — it stalled every search for unproven benefit), so there
+    is no memories parameter anymore. The {{MEMORIES}} placeholder is
+    replaced with nothing; the "Saved memories" viewer still works. */
 export function buildSystemPrompt(
 	settings: AdminSettings,
-	memories: string[],
 	resultsText: string,
 	location?: string | null,
 ): string {
-	const memoryBlock =
-		memories.length > 0
-			? `Relevant context from the user's own notes that relates directly to this question:\n${memories.join("\n\n")}\n\n`
-			: "";
 	const locationBlock = location
 		? `The user is searching from ${location}. When the results include locally relevant information (people, places, businesses, or services near the user), prioritize and highlight it.\n\n`
 		: "";
-	let prompt = settings.systemPrompt.replace("{{MEMORIES}}", memoryBlock);
+	let prompt = settings.systemPrompt.replace("{{MEMORIES}}", "");
 	if (prompt.includes("{{LOCATION}}")) {
 		prompt = prompt.replace("{{LOCATION}}", locationBlock);
 	} else if (locationBlock) {
