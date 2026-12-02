@@ -72,11 +72,21 @@ function ThinkingSteps({ stage = 0 }: { stage?: number }) {
   );
 }
 
-// A citation rendered as a source chip (Justin's 2026-12-02 request):
-// a small pill with the source's favicon and domain, shown inline
-// where the model wrote [1]. The number itself never shows — the chip
-// IS the citation. Tapping it opens the verify card for that source.
-function SourceChip({ source, onOpen }: { source: Result; onOpen: () => void }) {
+// A citation rendered as a favicon (Justin's 2026-12-02 request): the
+// pills with the domain text were too cluttered, so the citation is
+// just the source's icon, inline in the sentence. The number itself
+// never shows. Tapping it opens the verify card for that source. When
+// a claim has more than one source, the icons stack with a very small
+// offset so the group takes barely more room than a single icon.
+function CitationIcon({
+  source,
+  offset,
+  onOpen,
+}: {
+  source: Result;
+  offset: number;
+  onOpen: () => void;
+}) {
   const [faviconBroken, setFaviconBroken] = useState(false);
   let host = "";
   try {
@@ -89,18 +99,50 @@ function SourceChip({ source, onOpen }: { source: Result; onOpen: () => void }) 
       type="button"
       onClick={onOpen}
       title={source.title}
-      className="inline-flex items-center gap-1 align-baseline rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-xs font-medium text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/25 mx-0.5"
+      aria-label={`Source: ${source.title}`}
+      className="relative shrink-0 w-[18px] h-[18px] rounded-full bg-white dark:bg-neutral-900 ring-1 ring-black/10 dark:ring-white/20 overflow-hidden flex items-center justify-center align-middle"
+      style={{
+        marginLeft: offset === 0 ? 0 : -13,
+        transform: `translateY(${offset * 1.5}px)`,
+        zIndex: offset,
+      }}
     >
       {source.meta_url?.favicon && !faviconBroken ? (
         <img
           src={source.meta_url.favicon}
           alt=""
-          className="w-3 h-3 rounded-full"
+          className="w-full h-full object-cover"
           onError={() => setFaviconBroken(true)}
         />
-      ) : null}
-      <span className="max-w-[10rem] truncate">{host}</span>
+      ) : (
+        <span className="text-[10px] font-bold text-cyan-600 dark:text-cyan-400 leading-none">
+          {host.charAt(0).toUpperCase() || "?"}
+        </span>
+      )}
     </button>
+  );
+}
+
+// One citation group: the icons for every source backing a single
+// claim, stacked with a tiny offset.
+function CitationIcons({
+  sources,
+  onOpen,
+}: {
+  sources: Result[];
+  onOpen: (source: Result) => void;
+}) {
+  return (
+    <span className="inline-flex items-center align-middle whitespace-nowrap mx-0.5">
+      {sources.map((src, i) => (
+        <CitationIcon
+          key={src.url}
+          source={src}
+          offset={i}
+          onOpen={() => onOpen(src)}
+        />
+      ))}
+    </span>
   );
 }
 
@@ -246,15 +288,13 @@ function ChatPage({ user }: { user: Session | null }) {
           .map((n) => sources[n - 1])
           .filter((s): s is Result => !!s);
         if (srcs.length === nums.length && srcs.length > 0) {
-          for (const src of srcs) {
-            out.push(
-              <SourceChip
-                key={`${keyBase}-cite-${k++}`}
-                source={src}
-                onOpen={() => setVerifySource(src)}
-              />,
-            );
-          }
+          out.push(
+            <CitationIcons
+              key={`${keyBase}-cite-${k++}`}
+              sources={srcs}
+              onOpen={(src) => setVerifySource(src)}
+            />,
+          );
         } else {
           out.push(m[0]);
         }
@@ -288,6 +328,44 @@ function ChatPage({ user }: { user: Session | null }) {
     return { p: P, li: LI };
   }, [searchResultsData]);
 
+  // Scroll-to-uncollapse for the sources (Justin's 2026-12-02 request):
+  // the sources start collapsed at the bottom, and when the user
+  // scrolls to the bottom of the answer they expand with a smooth
+  // height animation. On mobile the answer scrolls inside its own
+  // container; on desktop the page itself scrolls. Either way it only
+  // fires once per search — a manual toggle disables it, so it never
+  // re-expands after the user chose to collapse.
+  const maybeAutoExpandSources = () => {
+    if (sourcesAutoExpandedRef.current) return;
+    sourcesAutoExpandedRef.current = true;
+    setSourcesOpen(true);
+  };
+  const handleAnswerScroll = () => {
+    const el = answerScrollRef.current;
+    if (!el || sourcesAutoExpandedRef.current) return;
+    // Only when the answer actually scrolls (a short answer that fits
+    // has nothing to scroll to); near the bottom, within 48px.
+    if (el.scrollHeight <= el.clientHeight) return;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
+      maybeAutoExpandSources();
+    }
+  };
+  useEffect(() => {
+    const onWindowScroll = () => {
+      if (sourcesAutoExpandedRef.current) return;
+      // Mobile uses the answer container's own scroll (above); the
+      // page itself doesn't scroll there.
+      if (window.innerWidth < 768) return;
+      const el = sourcesRef.current;
+      if (!el) return;
+      if (el.getBoundingClientRect().top <= window.innerHeight - 100) {
+        maybeAutoExpandSources();
+      }
+    };
+    window.addEventListener("scroll", onWindowScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onWindowScroll);
+  }, []);
+
   const [customUserMemory, setCustomUserMemory] = useState<string | null>(null);
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
   // Search history (Justin's 2026-12-01 request): recent searches live
@@ -302,7 +380,18 @@ function ChatPage({ user }: { user: Session | null }) {
   const [menuOpen, setMenuOpen] = useState(false);
   // Sources area is collapsible (Justin's 2026-11-30 request). Open by
   // default so nothing changes until he taps the "Sources" header.
-  const [sourcesOpen, setSourcesOpen] = useState(true);
+  // Sources start collapsed (Justin's 2026-12-02 request): the results
+  // page shows just the "Sources (N)" bar at the bottom, and it
+  // uncollapses when the user scrolls to the bottom of the answer.
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  // True once the sources were auto-expanded for this search, or the
+  // user toggled them by hand — either way the scroll handler must not
+  // re-expand them after the user chose to collapse them.
+  const sourcesAutoExpandedRef = useRef(false);
+  // The scrollable answer container (mobile app shell) and the sources
+  // section, for the scroll-to-uncollapse detection.
+  const answerScrollRef = useRef<HTMLDivElement | null>(null);
+  const sourcesRef = useRef<HTMLDivElement | null>(null);
   // Text size for the answer (Justin's 2026-12-01 request): a number from
   // 8 to 28 (px), picked in a dropdown in the menu and saved on the
   // device. 16 is the default (the old "medium").
@@ -552,6 +641,10 @@ function ChatPage({ user }: { user: Session | null }) {
 
     setIsSearching(true);
     activeSearchQuery.current = query;
+    // A new search starts with the sources collapsed and the
+    // auto-expand armed again.
+    sourcesAutoExpandedRef.current = false;
+    setSourcesOpen(false);
     // A new search is a new topic: clear the previous conversation so
     // the answer on screen always belongs to the sources on screen.
     // (Otherwise a chip in an old answer would resolve against the new
@@ -1167,7 +1260,11 @@ function ChatPage({ user }: { user: Session | null }) {
         <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${searchResultsData ? 'justify-start' : 'justify-center'}`}>
           {searchResultsData ? (
             <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
-              <div className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1">
+              <div
+                ref={answerScrollRef}
+                onScroll={handleAnswerScroll}
+                className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1"
+              >
               {messages.length === 0 ? (
                 <div className="flex gap-4 font-bold text-2xl">
                   <Image
@@ -1251,10 +1348,12 @@ function ChatPage({ user }: { user: Session | null }) {
                 </div>
               )}
 
-              {/* Follow-up button: sticks to the bottom-right of the answer
-                  area while it scrolls, and opens a composer to ask more
-                  about the current topic. */}
-              <div className="mt-auto sticky bottom-3 flex flex-col items-end gap-2">
+              {/* Follow-up composer + action row (Justin's 2026-12-02
+                  request): in normal flow below the answer, NOT sticky —
+                  the sticky bar floated over the answer text while
+                  scrolling (his screenshot), so the buttons now sit
+                  under the answer and never cover it. */}
+              <div className="flex flex-col items-end gap-2">
                 {showFollowUp && (
                   <form
                     onSubmit={submitFollowUp}
@@ -1309,40 +1408,49 @@ function ChatPage({ user }: { user: Session | null }) {
                       <button
                         type="button"
                         onClick={copyAnswer}
-                        className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm shadow flex items-center gap-1.5"
+                        title={copied ? "Copied" : "Copy answer"}
+                        aria-label={copied ? "Copied" : "Copy answer"}
+                        className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 p-2.5 shadow flex items-center justify-center"
                       >
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                        </svg>
-                        {copied ? "Copied" : "Copy"}
+                        {copied ? (
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        ) : (
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                          </svg>
+                        )}
                       </button>
                       <button
                         type="button"
                         onClick={shareAnswer}
-                        className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm shadow flex items-center gap-1.5"
+                        title="Share answer"
+                        aria-label="Share answer"
+                        className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 p-2.5 shadow flex items-center justify-center"
                       >
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <circle cx="18" cy="5" r="3" />
                           <circle cx="6" cy="12" r="3" />
                           <circle cx="18" cy="19" r="3" />
                           <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
                           <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
                         </svg>
-                        Share
                       </button>
                     </>
                   )}
                   <button
                     type="button"
                     onClick={goHome}
-                    className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm shadow flex items-center gap-1.5"
+                    title="New search"
+                    aria-label="New search"
+                    className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 p-2.5 shadow flex items-center justify-center"
                   >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <circle cx="11" cy="11" r="8" />
                       <line x1="21" y1="21" x2="16.65" y2="16.65" />
                     </svg>
-                    New search
                   </button>
                 </div>
               </div>
@@ -1352,10 +1460,16 @@ function ChatPage({ user }: { user: Session | null }) {
                   above them); below the answer on desktop. A failed chat
                   once wiped the whole page blank because they lived inside
                   the messages — they stay outside them. */}
-              <div className="w-full max-w-3xl max-md:shrink-0 max-md:pb-4">
+              <div ref={sourcesRef} className="w-full max-w-3xl max-md:shrink-0 max-md:pb-4">
                 <button
                   type="button"
-                  onClick={() => setSourcesOpen((o) => !o)}
+                  onClick={() => {
+                    // A manual toggle disables the scroll auto-expand for
+                    // this search, so it never re-opens after the user
+                    // chose to collapse.
+                    sourcesAutoExpandedRef.current = true;
+                    setSourcesOpen((o) => !o);
+                  }}
                   aria-expanded={sourcesOpen}
                   className="flex items-center gap-2 text-sm font-semibold text-muted-foreground mb-2"
                 >
@@ -1378,9 +1492,22 @@ function ChatPage({ user }: { user: Session | null }) {
                     ? ` (${searchResultsData.web.results.length})`
                     : ""}
                 </button>
-                {sourcesOpen && (
-                  <WebReferences searchResults={searchResultsData} />
-                )}
+                {/* Smooth uncollapse (Justin's 2026-12-02 request): the
+                    content stays mounted and the grid row animates from
+                    0fr to 1fr, so scrolling to the bottom of the answer
+                    opens the sources in one smooth motion instead of
+                    popping them in. */}
+                <div
+                  className={`grid transition-all duration-500 ease-in-out ${
+                    sourcesOpen
+                      ? "grid-rows-[1fr] opacity-100"
+                      : "grid-rows-[0fr] opacity-0"
+                  }`}
+                >
+                  <div className="overflow-hidden min-h-0">
+                    <WebReferences searchResults={searchResultsData} />
+                  </div>
+                </div>
               </div>
             </div>
           ) : (
