@@ -130,18 +130,11 @@ export const getSearchResultsFromMemory = async (
 ): Promise<BingResults | null> => {
 	if (!query || !user?.user) return null;
 
-	try {
-		if (!user?.user?.email) throw new Error("User email is required");
-
-		// Save the query as a memory (v5: add a document to the user's
-		// namespace; extraction into memories happens asynchronously).
-		// The raw query is saved — never the location-appended one.
-		await supermemory.add(namespaceFor(user.user.email), {
-			content: query,
-		});
-	} catch (e) {
-		console.error("Error creating memory", e);
-	}
+	// Auto-save of each query as a memory REMOVED 2026-12-02 (Justin's
+	// decision — the per-search memory lookup is gone, so saving every
+	// query was pointless latency on every search; the awaited
+	// supermemory.add call delayed the results). The "Saved memories"
+	// viewer still works — memories are only added manually now.
 
 	try {
 		// Location-aware search (Justin's request 2026-11-30): the user's
