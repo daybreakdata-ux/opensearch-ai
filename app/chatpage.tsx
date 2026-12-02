@@ -33,12 +33,13 @@ import { getSearchResultsFromMemory } from './actions';
 
 // Replaces the old "Generating..." line. Each step shows ONCE, for the
 // real stage it names — never on a loop (Justin's request 2026-11-30):
-// 0 = searching the web, 1 = checking saved memories, 2 = writing the
-// answer. The steps are editable in the admin center (/admin); this
-// fetches them once and falls back to the built-in list if that fails.
+// 0 = searching the web, 1 = writing the answer. The "Checking what I
+// remember" step was removed 2026-12-02 with the per-search memory
+// lookup (Justin's decision). The steps are editable in the admin center
+// (/admin); this fetches them once and falls back to the built-in list
+// if that fails.
 const DEFAULT_THINKING_STEPS = [
   "Searching the web for the best sources",
-  "Checking what I remember",
   "Writing your answer",
 ];
 
@@ -81,26 +82,12 @@ function ChatPage({ user }: { user: Session | null }) {
   // Voice search, recent searches, copy/share (Justin's 2026-11-30
   // requests): the mic uses the Web Speech API (Chrome on Android);
   // recent searches live in localStorage, newest first, capped at 6.
+  // They are shown in the History panel from the hamburger menu
+  // (Justin's 2026-12-01 request) — NOT as a popup under the search
+  // bar, which is gone.
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
-  // Recent searches now live in a dropdown under the search bar (Justin's
-  // 2026-11-30 request) instead of chips under it. It opens when the
-  // search bar is focused and closes shortly after it loses focus, so
-  // tapping a row still lands before the dropdown disappears.
-  const [showRecent, setShowRecent] = useState(false);
-  const recentCloseTimer = useRef<number | null>(null);
-  const openRecent = () => {
-    if (recentCloseTimer.current) window.clearTimeout(recentCloseTimer.current);
-    setShowRecent(true);
-  };
-  const closeRecentSoon = () => {
-    if (recentCloseTimer.current) window.clearTimeout(recentCloseTimer.current);
-    recentCloseTimer.current = window.setTimeout(
-      () => setShowRecent(false),
-      200,
-    );
-  };
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     setVoiceSupported(
@@ -160,6 +147,10 @@ function ChatPage({ user }: { user: Session | null }) {
 
   const [customUserMemory, setCustomUserMemory] = useState<string | null>(null);
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
+  // Search history (Justin's 2026-12-01 request): recent searches live
+  // in a History panel opened from the hamburger menu — NOT as a popup
+  // under the search bar. Same localStorage list (newest first, cap 6).
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [showMemoryDisclaimer, setShowMemoryDisclaimer] = useState(false);
   const [showDeletionDisclaimer, setShowDeletionDisclaimer] = useState(false);
 
@@ -182,12 +173,11 @@ function ChatPage({ user }: { user: Session | null }) {
       // storage unavailable — the choice just doesn't persist
     }
   };
-  const [autoLocation, setAutoLocation] = useState<string | null>(null);
   const [locationOverride, setLocationOverride] = useState<string | null>(null);
   const [locationInput, setLocationInput] = useState("");
   // Precise location: set only from the device geolocation prompt (Auto in
-  // the triangle menu). While false, the location is approximate (IP or a
-  // typed place) and the triangle button shows beside "Near …".
+  // the triangle menu). While false, the location is approximate (a typed
+  // place) and the triangle button shows beside "Near …".
   const [locationPrecise, setLocationPrecise] = useState(false);
   const [showLocationMenu, setShowLocationMenu] = useState(false);
   const [locationMenuMode, setLocationMenuMode] = useState<"manual" | null>(null);
@@ -235,10 +225,17 @@ function ChatPage({ user }: { user: Session | null }) {
   // composer; sending appends to the same chat, with the same sources.
   const [followUpInput, setFollowUpInput] = useState("");
   const [showFollowUp, setShowFollowUp] = useState(false);
-  const effectiveLocation = locationOverride ?? autoLocation;
+  // The location is only ever the user's own choice: a device-detected
+  // spot (Auto) or a typed place (Manual). There is no provider/IP
+  // location anywhere in the app (Justin's 2026-12-01 request).
+  const effectiveLocation = locationOverride;
   const searchInputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Detected location (Vercel IP geolocation) + the user's manual override.
+  // Detected location + the user's manual override. Detection is
+  // DEVICE-ONLY (Justin's 2026-12-01 request): the location comes from
+  // the device geolocation prompt (Auto) or a typed place — never from
+  // the provider's IP geolocation. So there is no automatic IP-based
+  // "detected" location.
   useEffect(() => {
     try {
       const saved = localStorage.getItem("opensearch-location");
@@ -252,12 +249,6 @@ function ChatPage({ user }: { user: Session | null }) {
     } catch {
       // Ignore storage failures.
     }
-    fetch("/api/location")
-      .then((r) => (r.ok ? (r.json() as Promise<{ location?: string | null } | null>) : null))
-      .then((data) => {
-        if (data?.location) setAutoLocation(data.location);
-      })
-      .catch(() => {});
   }, []);
 
   // Auto-grow the search box: one line tall until the text wraps.
@@ -281,19 +272,6 @@ function ChatPage({ user }: { user: Session | null }) {
       setLocationOverride(value);
       setLocationPrecise(false);
     }
-    setMenuOpen(false);
-  };
-
-  const clearLocation = () => {
-    try {
-      localStorage.removeItem("opensearch-location");
-      localStorage.removeItem("opensearch-location-precise");
-    } catch {
-      // Ignore storage failures.
-    }
-    setLocationOverride(null);
-    setLocationInput("");
-    setLocationPrecise(false);
     setMenuOpen(false);
   };
 
@@ -635,8 +613,8 @@ function ChatPage({ user }: { user: Session | null }) {
             stay there as a glow, leaving a clear middle to read against. */}
         <Blobs dark={isDark} settled={!!searchResultsData} />
       </div>
-      <main className="min-h-screen flex flex-col items-center p-8 md:pt-16 md:px-16 max-md:min-h-0 max-md:h-full max-md:overflow-hidden max-md:px-4 max-md:pt-3 max-md:pb-0">
-        <div className="sticky top-2 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex py-2">
+      <main className="min-h-screen flex flex-col items-center p-8 md:pt-16 md:px-16 max-md:min-h-0 max-md:h-full max-md:overflow-hidden max-md:px-4 max-md:pt-1 max-md:pb-0">
+        <div className="sticky top-0 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex py-2">
           <div className="flex gap-4 w-full flex-row items-center justify-between">
             {
               searchResultsData ? (
@@ -644,11 +622,11 @@ function ChatPage({ user }: { user: Session | null }) {
                   onClick={goHome}
                   aria-label="Home"
                   title="Home"
-                  className="p-1 text-foreground"
+                  className="p-2 text-foreground"
                 >
                   <svg
-                    width="24"
-                    height="24"
+                    width="32"
+                    height="32"
                     viewBox="0 0 24 24"
                     fill="currentColor"
                     aria-hidden="true"
@@ -784,6 +762,46 @@ function ChatPage({ user }: { user: Session | null }) {
                   </CredenzaContent>
                 </Credenza>
               )}
+              {/* History panel (Justin's 2026-12-01 request): recent
+                  searches, opened from the hamburger menu. Tap a row to
+                  run that search again. */}
+              <Credenza open={isHistoryOpen} onOpenChange={setIsHistoryOpen}>
+                <CredenzaContent>
+                  <CredenzaHeader>
+                    <CredenzaTitle className="text-lg font-bold">
+                      History
+                    </CredenzaTitle>
+                    <CredenzaDescription>
+                      Your recent searches — tap one to run it again
+                    </CredenzaDescription>
+                  </CredenzaHeader>
+                  <CredenzaBody>
+                    {recentSearches.length === 0 ? (
+                      <p className="text-center py-4 text-sm text-muted-foreground">
+                        No recent searches yet.
+                      </p>
+                    ) : (
+                      <ul className="max-h-96 overflow-y-auto flex flex-col">
+                        {recentSearches.map((q) => (
+                          <li key={q}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsHistoryOpen(false);
+                                setInput(q);
+                                fetchSearch(q);
+                              }}
+                              className="w-full text-left px-2 py-2.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md truncate"
+                            >
+                              {q}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </CredenzaBody>
+                </CredenzaContent>
+              </Credenza>
               {/* Install button, results page only (the home page has its
                   own, under the search box — one per page). Only while the
                   browser offers an install prompt and the app is not
@@ -811,7 +829,7 @@ function ChatPage({ user }: { user: Session | null }) {
                   title="Menu"
                   className="flex items-center p-2"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="size-8">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
                   </svg>
                 </button>
@@ -831,6 +849,18 @@ function ChatPage({ user }: { user: Session | null }) {
                           Saved memories
                         </button>
                       )}
+                      {/* History (Justin's 2026-12-01 request): recent
+                          searches live here, not as a popup under the
+                          search bar. Tap a row to run that search again. */}
+                      <button
+                        onClick={() => {
+                          setIsHistoryOpen(true);
+                          setMenuOpen(false);
+                        }}
+                        className="w-full text-left px-4 py-3 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      >
+                        History
+                      </button>
                       <button
                         onClick={() => {
                           toggleTheme();
@@ -857,7 +887,7 @@ function ChatPage({ user }: { user: Session | null }) {
                           onChange={(e) =>
                             setAndSaveTextSize(parseInt(e.target.value, 10))
                           }
-                          className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent p-2 text-sm w-full"
+                          className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent p-2 text-sm w-24"
                         >
                           {Array.from({ length: 21 }, (_, i) => 8 + i).map(
                             (n) => (
@@ -878,18 +908,26 @@ function ChatPage({ user }: { user: Session | null }) {
                         <input
                           value={locationInput}
                           onChange={(e) => setLocationInput(e.target.value)}
-                          placeholder={autoLocation ?? 'City, State'}
+                          placeholder={'City, State'}
                           className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent p-2 text-sm w-full"
                         />
                         <div className="flex gap-2">
                           <button onClick={saveLocation} className="rounded-md bg-black text-white dark:bg-white dark:text-black px-3 py-1.5 text-sm">
                             Save
                           </button>
-                          {locationOverride && (
-                            <button onClick={clearLocation} className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm">
-                              Use detected
-                            </button>
-                          )}
+                          {/* Detect location = device geolocation only
+                              (Justin's 2026-12-01 request — never the
+                              provider/IP location). Runs the same device
+                              detection as Auto in the triangle menu. */}
+                          <button
+                            onClick={() => {
+                              handleAutoLocation();
+                              setMenuOpen(false);
+                            }}
+                            className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm"
+                          >
+                            Use detected
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -969,7 +1007,7 @@ function ChatPage({ user }: { user: Session | null }) {
 
               {messages.length > 0 && messages[messages.length - 1].role === 'assistant' && isChatLoading && (
                 <div className="w-full max-w-3xl">
-                  <ThinkingSteps stage={2} />
+                  <ThinkingSteps stage={1} />
                 </div>
               )}
 
@@ -1141,8 +1179,6 @@ function ChatPage({ user }: { user: Session | null }) {
                     ref={searchInputRef}
                     value={input}
                     onChange={handleInputChange}
-                    onFocus={openRecent}
-                    onBlur={closeRecentSoon}
                     name="query"
                     rows={1}
                     placeholder="What would you like to know?"
@@ -1213,34 +1249,6 @@ function ChatPage({ user }: { user: Session | null }) {
                       </svg>
                     )}
                   </button>
-
-                  {/* Recent searches dropdown: appears when the search bar
-                      is focused (Justin's 2026-11-30 request). Tap a row
-                      to run that search again. */}
-                  {showRecent && !isSearching && recentSearches.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg overflow-hidden">
-                      <p className="px-4 pt-3 pb-1 text-xs font-semibold text-muted-foreground">
-                        Recent searches
-                      </p>
-                      {recentSearches.map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          onClick={() => {
-                            if (recentCloseTimer.current) {
-                              window.clearTimeout(recentCloseTimer.current);
-                            }
-                            setShowRecent(false);
-                            setInput(q);
-                            fetchSearch(q);
-                          }}
-                          className="w-full text-left px-4 py-2.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 truncate"
-                        >
-                          {q}
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </form>
               ) : (
                 <button
