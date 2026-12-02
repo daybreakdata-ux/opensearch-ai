@@ -123,12 +123,17 @@ export const POST = async (request: Request): Promise<Response> => {
 		);
 	}
 
+	// Sources are numbered [1], [2], ... so the model can cite them and
+	// the client can render each citation as a source chip (Justin's
+	// 2026-12-02 request). The number is the index into
+	// searchResults.web.results, which the client uses to look the
+	// source up.
 	const resultsText = searchResults.web.results
 		.map(
-			(result) =>
-				`${result.title}\n\n${result.description}\n\n${result.url}\n\n`,
+			(result, i) =>
+				`[${i + 1}] ${result.title}\n${result.description}\n${result.url}`,
 		)
-		.join(" ");
+		.join("\n\n");
 
 	// Follow-ups (Justin's 2026-11-30 request): the client sends the full
 	// conversation with a follow-up question. Use it when present, so the
