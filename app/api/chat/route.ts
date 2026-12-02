@@ -1,13 +1,21 @@
 import { BingResults } from "@/app/types";
 import { auth } from "@/server/auth";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { CoreMessage, generateText, StreamingTextResponse } from "ai";
+import {
+	CoreMessage,
+	createStreamDataTransformer,
+	generateText,
+	StreamData,
+	StreamingTextResponse,
+	type JSONValue,
+} from "ai";
 import {
 	buildSystemPrompt,
 	getSettings,
 	incrStat,
 	logAdminError,
 } from "@/lib/admin";
+import { getSearchResultsFromMemory } from "@/app/actions";
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -50,7 +58,14 @@ const answerWithFallback = async (
 
 export const POST = async (request: Request): Promise<Response> => {
 	const body = (await request.json()) as {
-		data: BingResults;
+		// One-call pipeline (Justin's 2026-12-02 request, item 2): the
+		// client no longer searches first and then calls this route — it
+		// calls this route once and the route runs the search itself.
+		// `data` is now OPTIONAL: a fresh search omits it and the route
+		// searches server-side; a follow-up passes the original search
+		// results so the same sources are reused instead of re-searching
+		// for a follow-up question.
+		data?: BingResults;
 		input: string;
 		location?: string;
 		messages?: { role: string; content: string }[];
@@ -58,7 +73,7 @@ export const POST = async (request: Request): Promise<Response> => {
 
 	const user = await auth();
 
-	if (!body.data || !body.input || !user?.user) {
+	if (!body.input || !user?.user) {
 		return new Response("Invalid request", { status: 400 });
 	}
 
@@ -88,7 +103,27 @@ export const POST = async (request: Request): Promise<Response> => {
 	// lookup (and the auto-save of each query) is gone. The answer now
 	// comes straight from the web results.
 
-	const resultsText = body.data.web.results
+	// Fresh search: run Tavily here (cached for 1 h for repeat questions
+	// — see app/actions.ts). Follow-up: reuse the results the client
+	// passed, so the answer stays about the same sources.
+	let searchResults: BingResults | null = body.data ?? null;
+	const ranFreshSearch = !searchResults;
+	if (!searchResults) {
+		searchResults = await getSearchResultsFromMemory(
+			body.input,
+			user,
+			body.location ?? null,
+		);
+	}
+	if (!searchResults) {
+		void logAdminError("chat", "Tavily search returned nothing");
+		return new Response(
+			"The search didn't return any results. Please try again in a moment.",
+			{ status: 502 },
+		);
+	}
+
+	const resultsText = searchResults.web.results
 		.map(
 			(result) =>
 				`${result.title}\n\n${result.description}\n\n${result.url}\n\n`,
@@ -130,7 +165,7 @@ export const POST = async (request: Request): Promise<Response> => {
 			content: buildSystemPrompt(
 				settings,
 				resultsText,
-				body.location ?? body.data.location ?? null,
+				body.location ?? searchResults.location ?? null,
 			),
 		},
 		...history,
@@ -163,14 +198,29 @@ export const POST = async (request: Request): Promise<Response> => {
 	await incrStat("answers");
 	await incrStat(`model:${answer.modelName}`);
 
-	// Plain-text stream (the client uses streamProtocol "text"): the
-	// answer arrives whole instead of token by token, but it arrives —
-	// a failed model now falls back to the next one instead of hanging.
-	const stream = new ReadableStream({
+	// Data-protocol stream (ai SDK v3): the client useChat runs WITHOUT
+	// streamProtocol "text" now, so it parses stream parts. The sources
+	// ride along as a data part (only on a fresh search — a follow-up
+	// reuses results the client already has), then the answer text as a
+	// text part. The answer is still generated whole via generateText
+	// (per-model fallback), not token-by-token — one whole text part.
+	const streamData = new StreamData();
+	if (ranFreshSearch) {
+		// BingResults has no index signature, so it isn't a JSONValue
+		// as far as TypeScript is concerned — but it IS plain JSON data
+		// (built from the Tavily JSON response), so the cast is safe.
+		streamData.append({
+			type: "sources",
+			query: body.input,
+			results: searchResults,
+		} as unknown as JSONValue);
+	}
+	streamData.close();
+	const textStream = new ReadableStream({
 		start(controller) {
 			controller.enqueue(new TextEncoder().encode(answer.text));
 			controller.close();
 		},
-	});
-	return new StreamingTextResponse(stream);
+	}).pipeThrough(createStreamDataTransformer());
+	return new StreamingTextResponse(textStream, {}, streamData);
 };
