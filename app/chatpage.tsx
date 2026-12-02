@@ -681,6 +681,12 @@ function ChatPage({ user }: { user: Session | null }) {
     // search's sources.) Home / back already cleared it; this covers a
     // new search started from the results page via History.
     setMessages([]);
+    // Clear the old results too, so the home view (globe + gooey
+    // loader, arcs on) shows while the new search runs instead of the
+    // stale answer. The results view returns when the new sources land
+    // via the chatData effect. Follow-ups do not go through here
+    // (submitFollowUp appends directly), so they keep their results.
+    setSearchResultsData(null);
 
     try {
       // One-call pipeline (Justin's 2026-12-02 request): the search now
