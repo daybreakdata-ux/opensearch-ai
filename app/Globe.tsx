@@ -151,7 +151,10 @@ function Globe({ dark = false }: { dark?: boolean }) {
         to: a.to,
         id: a.id,
       })),
-      arcColor: dark ? [1, 1, 1] : [0, 0, 0],
+      // Arc lines are cyan in BOTH modes (Justin's 2026-12-01 request).
+      // Cyan #22D3EE = [0.13, 0.83, 0.93]. (The CDN demo used black
+      // arcs in light mode / white in dark mode.)
+      arcColor: [0.13, 0.83, 0.93],
       arcWidth: 0.5,
       arcHeight: 0.25,
       markerElevation: 0.02,
