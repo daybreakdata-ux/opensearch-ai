@@ -1,4 +1,15 @@
-<svg width="37" height="30" viewBox="0 0 37 30" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M36.6817 11.8341H23.0683V0.00134277H18.6699V12.8401C18.6699 14.2037 19.2082 15.5133 20.165 16.4782L31.2807 27.6883L34.3907 24.5519L26.1808 16.2724H36.6842V11.8367L36.6817 11.8341Z" fill="#22D3EE"/>
-<path d="M2.29357 5.45069L10.5035 13.7303H0V18.166H13.6134V29.9987H18.0118V17.16C18.0118 15.7963 17.4735 14.4867 16.5167 13.5219L5.40353 2.31433L2.29357 5.45069Z" fill="#22D3EE"/>
+<svg width="93" height="132" viewBox="0 0 93 132" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Orion mark: three slanted cyan bars (Justin's 2026-12-01 logo).
+       These are NOT rectangles — they are sheared parallelograms
+       (bars 1-2) and a tapering wedge (bar 3), all leaning forward.
+       Geometry re-measured from his image (353x188) by sampling the
+       top/bottom edge at the left, middle and right of each bar:
+       bars 1-2 have vertical sides with top/bottom edges sloping up
+       to the right (~45deg); bar 3 tapers, its top sloping down and
+       its bottom sloping up so it narrows toward the right. The
+       earlier rectangle version was wrong — it looked nothing like
+       his mark. All bars are the app's cyan #22D3EE. -->
+  <polygon points="0,52 22,31 22,98 0,119" fill="#22D3EE"/>
+  <polygon points="37,21 59,0 59,113 37,132" fill="#22D3EE"/>
+  <polygon points="73,35 93,52 93,91 73,108" fill="#22D3EE"/>
 </svg>
