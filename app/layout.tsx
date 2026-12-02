@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { ReactQueryProvider } from "./providers";
@@ -8,6 +8,16 @@ const milling = localFont({
   src: "./assets/milling.otf",
   display: "swap",
 });
+
+// Prevent pinch/page zoom (Justin's 2026-12-01 ~22:30 CST request):
+// the app is a fixed mobile-style layout, so the viewport is locked
+// to scale 1 with user scaling off.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+};
 
 export const metadata: Metadata = {
   title: "Orion",
