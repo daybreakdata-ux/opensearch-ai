@@ -123,6 +123,19 @@ const toBingResults = (query: string, data: TavilyResponse): BingResults => {
 	} as unknown as BingResults;
 };
 
+// Short-lived result cache (Justin's 2026-12-02 request, item 3).
+// Module-level Map, so it lives as long as the server instance is warm.
+// Key is the final search query (question + location, normalized).
+const SEARCH_CACHE = new Map<string, { results: BingResults; at: number }>();
+const SEARCH_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const SEARCH_CACHE_MAX = 100;
+const searchCacheKey = (searchQuery: string) =>
+	searchQuery.trim().toLowerCase().replace(/\s+/g, " ");
+// Queries about right-now information must always be fresh — never
+// served from cache, never stored in it.
+const TIME_SENSITIVE_RE =
+	/\b(today|tonight|now|live|current|latest|breaking|news|score|weather|price|stock|yesterday|tomorrow|this week|this month|right now)\b/i;
+
 export const getSearchResultsFromMemory = async (
 	query: string,
 	user: Session | null,
@@ -148,6 +161,21 @@ export const getSearchResultsFromMemory = async (
 				? `${query}, ${location}`
 				: query;
 
+		// Short-lived result cache (Justin's 2026-12-02 request, item 3):
+		// a repeat question answers from cache instead of re-running
+		// Tavily. Best-effort on Vercel serverless — in-memory, so it
+		// only helps while a function instance is warm; a durable cache
+		// would need KV (Upstash Redis, the same step the admin settings
+		// need). TTL 1 hour. Time-sensitive queries bypass it entirely
+		// and always fetch fresh.
+		if (!TIME_SENSITIVE_RE.test(query)) {
+			const key = searchCacheKey(searchQuery);
+			const cached = SEARCH_CACHE.get(key);
+			if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL_MS) {
+				return cached.results;
+			}
+		}
+
 		// Search parameters come from the admin center (/admin); the
 		// defaults below are only the fallback when KV is not connected.
 		const settings = await getSettings();
@@ -171,7 +199,24 @@ export const getSearchResultsFromMemory = async (
 		}
 
 		const data = (await response.json()) as TavilyResponse;
-		return { ...toBingResults(query, data), location: location ?? undefined };
+		const results = {
+			...toBingResults(query, data),
+			location: location ?? undefined,
+		};
+		// Store it for the next identical question (unless it's about
+		// right-now information, which must stay fresh).
+		if (!TIME_SENSITIVE_RE.test(query)) {
+			SEARCH_CACHE.set(searchCacheKey(searchQuery), {
+				results,
+				at: Date.now(),
+			});
+			// Cap the size so a warm instance can't grow without bound.
+			if (SEARCH_CACHE.size > SEARCH_CACHE_MAX) {
+				const oldest = SEARCH_CACHE.keys().next().value;
+				if (oldest !== undefined) SEARCH_CACHE.delete(oldest);
+			}
+		}
+		return results;
 	} catch (e) {
 		console.error("Error searching", e);
 		return null;
