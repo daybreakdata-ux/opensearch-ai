@@ -10,9 +10,10 @@ import logo from './assets/logo.svg';
 import { Session } from 'next-auth';
 import { signIn } from 'next-auth/react';
 import { useMemories, useDeleteMemory, useCreateMemory } from './hooks/useMemories';
-import { BingResults } from "./types";
+import { BingResults, Result } from "./types";
 import { useChat } from "ai/react";
 import Markdown from "react-markdown";
+import DOMPurify from "dompurify";
 import {
   Credenza,
   CredenzaBody,
@@ -71,12 +72,52 @@ function ThinkingSteps({ stage = 0 }: { stage?: number }) {
   );
 }
 
+// A citation rendered as a source chip (Justin's 2026-12-02 request):
+// a small pill with the source's favicon and domain, shown inline
+// where the model wrote [1]. The number itself never shows — the chip
+// IS the citation. Tapping it opens the verify card for that source.
+function SourceChip({ source, onOpen }: { source: Result; onOpen: () => void }) {
+  const [faviconBroken, setFaviconBroken] = useState(false);
+  let host = "";
+  try {
+    host = new URL(source.url).hostname.replace(/^www\./, "");
+  } catch {
+    host = source.profile?.name ?? "";
+  }
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={source.title}
+      className="inline-flex items-center gap-1 align-baseline rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-xs font-medium text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/25 mx-0.5"
+    >
+      {source.meta_url?.favicon && !faviconBroken ? (
+        <img
+          src={source.meta_url.favicon}
+          alt=""
+          className="w-3 h-3 rounded-full"
+          onError={() => setFaviconBroken(true)}
+        />
+      ) : null}
+      <span className="max-w-[10rem] truncate">{host}</span>
+    </button>
+  );
+}
+
+// Citation markers in the answer: [1], [1, 2]. A bare number that
+// isn't a source (a year like [2024]) is left as plain text.
+const CITATION_RE = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
+
 function ChatPage({ user }: { user: Session | null }) {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
   const [searchResultsData, setSearchResultsData] =
     useState<BingResults | null>(null);
   const [isSearching, setIsSearching] = useState(false);
+  // The source whose verify card is open (Justin's 2026-12-02 request):
+  // tapping a source chip shows the source plus the exact passage
+  // that backs the claim. Null = card closed.
+  const [verifySource, setVerifySource] = useState<Result | null>(null);
   // The question the current search is for (one-call pipeline): the
   // route sends the sources back tagged with the query, so a late
   // response from an earlier search can't overwrite a newer one.
@@ -183,6 +224,69 @@ function ChatPage({ user }: { user: Session | null }) {
   useEffect(() => {
     if (chatError) setIsSearching(false);
   }, [chatError]);
+
+  // Citation chips in the answer (Justin's 2026-12-02 request): the
+  // model cites claims as [1] / [1, 2] and the Markdown renderer turns
+  // each marker into a SourceChip for that source. The walker recurses
+  // into nested elements (bold, links) but never touches code — an
+  // array index like arr[1] inside a code block stays code. A marker
+  // whose number isn't a source is left as plain text.
+  const markdownComponents = React.useMemo(() => {
+    const sources = searchResultsData?.web.results ?? [];
+    const renderText = (text: string, keyBase: string): React.ReactNode[] => {
+      const out: React.ReactNode[] = [];
+      let last = 0;
+      let k = 0;
+      CITATION_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = CITATION_RE.exec(text)) !== null) {
+        if (m.index > last) out.push(text.slice(last, m.index));
+        const nums = m[1].split(",").map((s) => parseInt(s.trim(), 10));
+        const srcs = nums
+          .map((n) => sources[n - 1])
+          .filter((s): s is Result => !!s);
+        if (srcs.length === nums.length && srcs.length > 0) {
+          for (const src of srcs) {
+            out.push(
+              <SourceChip
+                key={`${keyBase}-cite-${k++}`}
+                source={src}
+                onOpen={() => setVerifySource(src)}
+              />,
+            );
+          }
+        } else {
+          out.push(m[0]);
+        }
+        last = m.index + m[0].length;
+      }
+      if (last < text.length) out.push(text.slice(last));
+      return out;
+    };
+    const walk = (children: React.ReactNode, keyBase: string): React.ReactNode => {
+      return React.Children.map(children, (child, i) => {
+        if (typeof child === "string") return renderText(child, `${keyBase}-${i}`);
+        if (React.isValidElement(child)) {
+          const el = child as React.ReactElement<any>;
+          if (el.type === "code" || el.type === "pre") return child;
+          if (el.props?.children) {
+            return React.cloneElement(el, {
+              ...el.props,
+              children: walk(el.props.children, `${keyBase}-${i}`),
+            } as any);
+          }
+        }
+        return child;
+      });
+    };
+    const P = ({ children, ...props }: any) => (
+      <p {...props}>{walk(children, "p")}</p>
+    );
+    const LI = ({ children, ...props }: any) => (
+      <li {...props}>{walk(children, "li")}</li>
+    );
+    return { p: P, li: LI };
+  }, [searchResultsData]);
 
   const [customUserMemory, setCustomUserMemory] = useState<string | null>(null);
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
@@ -448,6 +552,12 @@ function ChatPage({ user }: { user: Session | null }) {
 
     setIsSearching(true);
     activeSearchQuery.current = query;
+    // A new search is a new topic: clear the previous conversation so
+    // the answer on screen always belongs to the sources on screen.
+    // (Otherwise a chip in an old answer would resolve against the new
+    // search's sources.) Home / back already cleared it; this covers a
+    // new search started from the results page via History.
+    setMessages([]);
 
     try {
       // One-call pipeline (Justin's 2026-12-02 request): the search now
@@ -830,6 +940,87 @@ function ChatPage({ user }: { user: Session | null }) {
                   </CredenzaBody>
                 </CredenzaContent>
               </Credenza>
+              {/* Verify card (Justin's 2026-12-02 request): tapping a
+                  source chip in the answer opens the source plus the
+                  exact passage that backs the claim — the tap-to-verify
+                  behavior, on a chip. */}
+              <Credenza
+                open={!!verifySource}
+                onOpenChange={(open) => {
+                  if (!open) setVerifySource(null);
+                }}
+              >
+                <CredenzaContent>
+                  <CredenzaHeader>
+                    <CredenzaTitle className="text-lg font-bold">
+                      Source
+                    </CredenzaTitle>
+                    <CredenzaDescription>
+                      The passage below is what this source says — tap the
+                      link to open the full page
+                    </CredenzaDescription>
+                  </CredenzaHeader>
+                  <CredenzaBody>
+                    {verifySource && (
+                      <div className="flex flex-col gap-3">
+                        <div className="flex gap-2 items-start">
+                          {verifySource.meta_url?.favicon ? (
+                            <img
+                              src={verifySource.meta_url.favicon}
+                              alt=""
+                              className="w-5 h-5 object-cover rounded mt-0.5"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
+                            />
+                          ) : null}
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <a
+                              href={verifySource.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-base leading-snug hover:underline break-words"
+                            >
+                              {verifySource.title}
+                            </a>
+                            <span className="text-sm text-muted-foreground truncate">
+                              {(() => {
+                                try {
+                                  return new URL(verifySource.url).hostname.replace(
+                                    /^www\./,
+                                    "",
+                                  );
+                                } catch {
+                                  return verifySource.profile?.name ?? "";
+                                }
+                              })()}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="text-sm font-semibold">
+                          What the source says:
+                        </p>
+                        <blockquote
+                          className="text-sm border-l-2 border-cyan-500 pl-3"
+                          dangerouslySetInnerHTML={{
+                            __html: DOMPurify.sanitize(
+                              verifySource.description ?? "",
+                            ),
+                          }}
+                        />
+                        <a
+                          href={verifySource.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-md bg-black text-white dark:bg-white dark:text-black px-3 py-2 text-sm text-center"
+                        >
+                          Open source
+                        </a>
+                      </div>
+                    )}
+                  </CredenzaBody>
+                </CredenzaContent>
+              </Credenza>
               {/* Install button, results page only (the home page has its
                   own, under the search box — one per page). Only while the
                   browser offers an install prompt and the app is not
@@ -1012,7 +1203,7 @@ function ChatPage({ user }: { user: Session | null }) {
                           style={{ fontSize: textSize }}
                           key={message.id}
                         >
-                          <Markdown>{message.content}</Markdown>
+                          <Markdown components={markdownComponents}>{message.content}</Markdown>
                         </div>
 
                       </div>
