@@ -63,9 +63,16 @@ const PYRAMID_FACES = [
   { transform: 'rotateX(-90deg) rotateZ(60deg) translateY(4px)', light: '#222', dark: '#eee' },
 ];
 
-function Globe({ dark = false }: { dark?: boolean }) {
+function Globe({ dark = false, showArcs = false }: { dark?: boolean; showArcs?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState(0);
+  // The cobe instance, so the arcs can be toggled live without
+  // recreating the globe (see the showArcs effect below).
+  const globeRef = useRef<ReturnType<typeof createGlobe> | null>(null);
+  // Latest showArcs for the creation effect (which does not list it
+  // as a dep — the globe must not rebuild when the arcs toggle).
+  const showArcsRef = useRef(showArcs);
+  showArcsRef.current = showArcs;
 
   // Drag-to-rotate state (Justin's 2026-12-01 request — the globe
   // should react when you drag it with your thumb). These are refs
@@ -145,12 +152,17 @@ function Globe({ dark = false }: { dark?: boolean }) {
       })),
       // CDN arcs: the 6 traffic arcs, each with an id so the HTML
       // traffic label can anchor to it. arcWidth 0.5, arcHeight 0.25
-      // are the CDN demo's.
-      arcs: CDN_ARCS.map((a) => ({
-        from: a.from,
-        to: a.to,
-        id: a.id,
-      })),
+      // are the CDN demo's. The arcs are only passed when showArcs is
+      // on (Justin's 2026-12-02 request: home idle shows the globe
+      // with no arcs; they appear when a search starts). The
+      // showArcs effect below toggles them live afterwards.
+      arcs: showArcsRef.current
+        ? CDN_ARCS.map((a) => ({
+            from: a.from,
+            to: a.to,
+            id: a.id,
+          }))
+        : [],
       // Arc lines are cyan in BOTH modes (Justin's 2026-12-01 request).
       // Cyan #22D3EE = [0.13, 0.83, 0.93]. (The CDN demo used black
       // arcs in light mode / white in dark mode.)
@@ -181,6 +193,7 @@ function Globe({ dark = false }: { dark?: boolean }) {
     // reports them; when you let go, the leftover flick velocity
     // decays back to the steady auto-rotate.
     let raf = 0;
+    globeRef.current = globe;
     const animate = () => {
       if (!isDraggingRef.current) {
         phiRef.current += 0.0035 + velocityRef.current.phi;
@@ -198,9 +211,24 @@ function Globe({ dark = false }: { dark?: boolean }) {
 
     return () => {
       cancelAnimationFrame(raf);
+      globeRef.current = null;
       globe.destroy();
     };
   }, [size, dark]);
+
+  // Toggle the arcs live when a search starts/stops (Justin's
+  // 2026-12-02 request): home idle shows the globe with no arcs; when
+  // the user hits search the arcs appear and animate. cobe v2's
+  // update() takes Partial<COBEOptions> and re-uploads the arc buffer
+  // (an empty array draws none), so this does NOT recreate the globe
+  // — the rotation keeps going uninterrupted.
+  useEffect(() => {
+    globeRef.current?.update({
+      arcs: showArcs
+        ? CDN_ARCS.map((a) => ({ from: a.from, to: a.to, id: a.id }))
+        : [],
+    });
+  }, [showArcs]);
 
   // Drag to rotate (Justin's 2026-12-01 request — the globe should
   // react when you drag it with your thumb). Pointer events cover
@@ -358,32 +386,35 @@ function Globe({ dark = false }: { dark?: boolean }) {
           arc midpoint via --cobe-arc-{id}. Same fade/blur as the
           markers, so a label fades as its arc rotates behind the
           globe. Black pill in light mode (as in the demo), white
-          pill in dark mode so it reads on the dark background. */}
-      {CDN_ARCS.map((a) => (
-        <div
-          key={a.id}
-          style={{
-            position: 'absolute',
-            bottom: 'anchor(top)',
-            left: 'anchor(center)',
-            translate: '-50% 0',
-            fontFamily: 'monospace',
-            fontSize: '0.5rem',
-            color: dark ? '#000' : '#fff',
-            background: dark ? '#fff' : '#000',
-            padding: '3px 8px',
-            borderRadius: 4,
-            whiteSpace: 'nowrap',
-            transition: 'opacity 0.3s, filter 0.3s',
-            pointerEvents: 'none',
-            positionAnchor: `--cobe-arc-${a.id}`,
-            opacity: `var(--cobe-visible-arc-${a.id}, 0)`,
-            filter: `blur(calc((1 - var(--cobe-visible-arc-${a.id}, 0)) * 8px))`,
-          } as React.CSSProperties}
-        >
-          {a.traffic}
-        </div>
-      ))}
+          pill in dark mode so it reads on the dark background.
+          Only rendered while the arcs are on (Justin's 2026-12-02
+          request) — when the arcs are hidden their labels hide too. */}
+      {showArcs &&
+        CDN_ARCS.map((a) => (
+          <div
+            key={a.id}
+            style={{
+              position: 'absolute',
+              bottom: 'anchor(top)',
+              left: 'anchor(center)',
+              translate: '-50% 0',
+              fontFamily: 'monospace',
+              fontSize: '0.5rem',
+              color: dark ? '#000' : '#fff',
+              background: dark ? '#fff' : '#000',
+              padding: '3px 8px',
+              borderRadius: 4,
+              whiteSpace: 'nowrap',
+              transition: 'opacity 0.3s, filter 0.3s',
+              pointerEvents: 'none',
+              positionAnchor: `--cobe-arc-${a.id}`,
+              opacity: `var(--cobe-visible-arc-${a.id}, 0)`,
+              filter: `blur(calc((1 - var(--cobe-visible-arc-${a.id}, 0)) * 8px))`,
+            } as React.CSSProperties}
+          >
+            {a.traffic}
+          </div>
+        ))}
     </div>
   );
 }
