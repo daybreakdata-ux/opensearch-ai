@@ -25,7 +25,6 @@ import {
 } from "@/components/ui/credenza";
 import { useSearchParams, useRouter } from "next/navigation";
 import WebReferences from "@/components/web-references";
-import { getSearchResultsFromMemory } from './actions';
 // (The "Orion" header wordmark is plain text again — reverted
 // 2026-12-01 ~22:30 CST to the original font-black styling from
 // production. The Comfortaa / Montserrat Alternates / traced-SVG
@@ -78,6 +77,11 @@ function ChatPage({ user }: { user: Session | null }) {
   const [searchResultsData, setSearchResultsData] =
     useState<BingResults | null>(null);
   const [isSearching, setIsSearching] = useState(false);
+  // The question the current search is for (one-call pipeline): the
+  // route sends the sources back tagged with the query, so a late
+  // response from an earlier search can't overwrite a newer one.
+  // Cleared on Home / back-button navigation.
+  const activeSearchQuery = useRef<string | null>(null);
 
   // Voice search, recent searches, copy/share (Justin's 2026-11-30
   // requests): the mic uses the Web Speech API (Chrome on Android);
@@ -140,10 +144,45 @@ function ChatPage({ user }: { user: Session | null }) {
     stop,
     isLoading: isChatLoading,
     error: chatError,
-  // The chat route returns a plain-text stream (streamProtocol "text"):
-  // the answer is generated with a per-model fallback loop, so a dead
-  // model fails fast and the next one answers instead of hanging.
-  } = useChat({ streamProtocol: "text" });
+    // Data-protocol stream (Justin's 2026-12-02 one-call change): the
+    // route now runs the search itself and sends the sources back as a
+    // data part, so useChat runs on the default data protocol (no
+    // streamProtocol "text") and `data` carries the sources. The
+    // useEffect below picks them up.
+    data: chatData,
+  } = useChat();
+
+  // Sources arrive as a data part on the chat stream (one-call
+  // pipeline): when the route's fresh search finishes, it sends
+  // {type: "sources", query, results}. Pick up the latest one that
+  // matches the search still running, show the results view and stop
+  // the "Searching the web..." state — the answer message itself
+  // arrives through useChat right after. A follow-up reuses the
+  // results already on screen, so the route sends no sources then
+  // and this does nothing.
+  useEffect(() => {
+    if (!Array.isArray(chatData) || chatData.length === 0) return;
+    for (let i = chatData.length - 1; i >= 0; i--) {
+      const entry = chatData[i] as any;
+      if (
+        entry &&
+        entry.type === "sources" &&
+        entry.results &&
+        entry.query === activeSearchQuery.current
+      ) {
+        setSearchResultsData(entry.results);
+        setIsSearching(false);
+        return;
+      }
+    }
+  }, [chatData]);
+
+  // If the chat call itself errors (search failed on the server, or all
+  // models are down), don't leave the home page stuck on "Searching
+  // the web..." — the error banner shows instead.
+  useEffect(() => {
+    if (chatError) setIsSearching(false);
+  }, [chatError]);
 
   const [customUserMemory, setCustomUserMemory] = useState<string | null>(null);
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
@@ -408,31 +447,19 @@ function ChatPage({ user }: { user: Session | null }) {
     e?.type === "keydown" && e.stopPropagation();
 
     setIsSearching(true);
-    // Generation counter: a back/home navigation (or a newer search)
-    // bumps this, so an in-flight search that resolves afterwards knows
-    // it was cancelled and does not resurrect the results or start a
-    // chat for a search the user already left.
-    const mySeq = ++searchSeq.current;
+    activeSearchQuery.current = query;
 
     try {
-      // For search, we'll still use the server action directly since it needs to be called on form submit
-      // and we want to handle the chat flow
-      const data = await getSearchResultsFromMemory(query, user, effectiveLocation);
-      if (searchSeq.current !== mySeq) return;
-      if (!data) {
-        setIsSearching(false);
-        return;
-      }
-
-      setSearchResultsData(data);
-      // The web search is done — the answer now streams via useChat
-      // (tracked by isChatLoading). Without this, isSearching stayed true
-      // forever on a successful search, and going back to the homepage
-      // showed a stuck "Searching the web..." for a search that was
-      // already finished (Justin's 2026-11-30 report).
-      setIsSearching(false);
-      // Remember this search for the quick-tap chips on the home page
-      // (newest first, deduped, capped at 6).
+      // One-call pipeline (Justin's 2026-12-02 request): the search now
+      // runs inside /api/chat — the client just sends the question and
+      // the route returns the sources (as a data part) plus the answer.
+      // No separate search call anymore. The sources land via the
+      // chatData effect above, which flips the results view on and
+      // clears isSearching. Without that, isSearching would stay true
+      // forever and going back to the homepage would show a stuck
+      // "Searching the web..." (Justin's 2026-11-30 report).
+      // Remember this search for the History panel (newest first,
+      // deduped, capped at 6).
       setRecentSearches((prev) => {
         const next = [
           query,
@@ -460,14 +487,13 @@ function ChatPage({ user }: { user: Session | null }) {
           content: query,
         }, {
           body: {
-            data,
             input: query,
-            location: data.location ?? effectiveLocation ?? undefined,
+            location: effectiveLocation ?? undefined,
           }
         })
       }
 
-      handleSubmit(e, { body: { data, input: query, location: data.location ?? effectiveLocation ?? undefined } });
+      handleSubmit(e, { body: { input: query, location: effectiveLocation ?? undefined } });
     } catch (error) {
       console.error('Search error:', error);
       setIsSearching(false);
@@ -491,6 +517,7 @@ function ChatPage({ user }: { user: Session | null }) {
       const params = new URLSearchParams(window.location.search);
       if (!params.get("q")) {
         searchSeq.current++;
+        activeSearchQuery.current = null;
         setIsSearching(false);
         stop();
         setSearchResultsData(null);
@@ -504,6 +531,7 @@ function ChatPage({ user }: { user: Session | null }) {
 
   const goHome = () => {
     searchSeq.current++;
+    activeSearchQuery.current = null;
     setIsSearching(false);
     stop();
     setSearchResultsData(null);
