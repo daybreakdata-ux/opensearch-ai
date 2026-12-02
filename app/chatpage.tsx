@@ -146,6 +146,23 @@ function CitationIcons({
   );
 }
 
+// How many DIFFERENT sources an answer cites (Justin's 2026-12-02
+// rule: when an entire answer shares a single source, show no
+// favicons at all — only cite when the answer draws on multiple
+// sources). Counts distinct valid source numbers in the [n] markers.
+function countDistinctCitedSources(content: string, sources: Result[]): number {
+  const seen = new Set<number>();
+  CITATION_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = CITATION_RE.exec(content)) !== null) {
+    for (const s of m[1].split(",")) {
+      const n = parseInt(s.trim(), 10);
+      if (n >= 1 && n <= sources.length) seen.add(n);
+    }
+  }
+  return seen.size;
+}
+
 // Citation markers in the answer: [1], [1, 2]. A bare number that
 // isn't a source (a year like [2024]) is left as plain text.
 const CITATION_RE = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
@@ -267,65 +284,77 @@ function ChatPage({ user }: { user: Session | null }) {
     if (chatError) setIsSearching(false);
   }, [chatError]);
 
-  // Citation chips in the answer (Justin's 2026-12-02 request): the
+  // Citation favicons in the answer (Justin's 2026-12-02 request): the
   // model cites claims as [1] / [1, 2] and the Markdown renderer turns
-  // each marker into a SourceChip for that source. The walker recurses
-  // into nested elements (bold, links) but never touches code — an
-  // array index like arr[1] inside a code block stays code. A marker
-  // whose number isn't a source is left as plain text.
-  const markdownComponents = React.useMemo(() => {
+  // each marker into a favicon (or a stacked group for [1, 2]). The
+  // walker recurses into nested elements (bold, links) but never
+  // touches code — an array index like arr[1] inside a code block
+  // stays code. A marker whose number isn't a source is left as plain
+  // text. Two variants, memoized so the component identity is stable
+  // across renders: "show" renders the favicons, "hide" drops the
+  // markers entirely — used when the whole answer shares a single
+  // source, where per-line citations are just noise.
+  const getMarkdownComponents = React.useMemo(() => {
     const sources = searchResultsData?.web.results ?? [];
-    const renderText = (text: string, keyBase: string): React.ReactNode[] => {
-      const out: React.ReactNode[] = [];
-      let last = 0;
-      let k = 0;
-      CITATION_RE.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = CITATION_RE.exec(text)) !== null) {
-        if (m.index > last) out.push(text.slice(last, m.index));
-        const nums = m[1].split(",").map((s) => parseInt(s.trim(), 10));
-        const srcs = nums
-          .map((n) => sources[n - 1])
-          .filter((s): s is Result => !!s);
-        if (srcs.length === nums.length && srcs.length > 0) {
-          out.push(
-            <CitationIcons
-              key={`${keyBase}-cite-${k++}`}
-              sources={srcs}
-              onOpen={(src) => setVerifySource(src)}
-            />,
-          );
-        } else {
-          out.push(m[0]);
-        }
-        last = m.index + m[0].length;
-      }
-      if (last < text.length) out.push(text.slice(last));
-      return out;
-    };
-    const walk = (children: React.ReactNode, keyBase: string): React.ReactNode => {
-      return React.Children.map(children, (child, i) => {
-        if (typeof child === "string") return renderText(child, `${keyBase}-${i}`);
-        if (React.isValidElement(child)) {
-          const el = child as React.ReactElement<any>;
-          if (el.type === "code" || el.type === "pre") return child;
-          if (el.props?.children) {
-            return React.cloneElement(el, {
-              ...el.props,
-              children: walk(el.props.children, `${keyBase}-${i}`),
-            } as any);
+    const make = (showCitations: boolean) => {
+      const renderText = (text: string, keyBase: string): React.ReactNode[] => {
+        const out: React.ReactNode[] = [];
+        let last = 0;
+        let k = 0;
+        CITATION_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = CITATION_RE.exec(text)) !== null) {
+          if (m.index > last) out.push(text.slice(last, m.index));
+          const nums = m[1].split(",").map((s) => parseInt(s.trim(), 10));
+          const srcs = nums
+            .map((n) => sources[n - 1])
+            .filter((s): s is Result => !!s);
+          if (srcs.length === nums.length && srcs.length > 0) {
+            if (showCitations) {
+              out.push(
+                <CitationIcons
+                  key={`${keyBase}-cite-${k++}`}
+                  sources={srcs}
+                  onOpen={(src) => setVerifySource(src)}
+                />,
+              );
+            }
+            // Single-source answer: the marker is dropped, not shown.
+          } else {
+            out.push(m[0]);
           }
+          last = m.index + m[0].length;
         }
-        return child;
-      });
+        if (last < text.length) out.push(text.slice(last));
+        return out;
+      };
+      const walk = (children: React.ReactNode, keyBase: string): React.ReactNode => {
+        return React.Children.map(children, (child, i) => {
+          if (typeof child === "string") return renderText(child, `${keyBase}-${i}`);
+          if (React.isValidElement(child)) {
+            const el = child as React.ReactElement<any>;
+            if (el.type === "code" || el.type === "pre") return child;
+            if (el.props?.children) {
+              return React.cloneElement(el, {
+                ...el.props,
+                children: walk(el.props.children, `${keyBase}-${i}`),
+              } as any);
+            }
+          }
+          return child;
+        });
+      };
+      const P = ({ children, ...props }: any) => (
+        <p {...props}>{walk(children, "p")}</p>
+      );
+      const LI = ({ children, ...props }: any) => (
+        <li {...props}>{walk(children, "li")}</li>
+      );
+      return { p: P, li: LI };
     };
-    const P = ({ children, ...props }: any) => (
-      <p {...props}>{walk(children, "p")}</p>
-    );
-    const LI = ({ children, ...props }: any) => (
-      <li {...props}>{walk(children, "li")}</li>
-    );
-    return { p: P, li: LI };
+    const show = make(true);
+    const hide = make(false);
+    return (showCitations: boolean) => (showCitations ? show : hide);
   }, [searchResultsData]);
 
   // Scroll-to-uncollapse for the sources (Justin's 2026-12-02 request):
@@ -1300,7 +1329,16 @@ function ChatPage({ user }: { user: Session | null }) {
                           style={{ fontSize: textSize }}
                           key={message.id}
                         >
-                          <Markdown components={markdownComponents}>{message.content}</Markdown>
+                          <Markdown
+                            components={getMarkdownComponents(
+                              countDistinctCitedSources(
+                                message.content,
+                                searchResultsData?.web.results ?? [],
+                              ) >= 2,
+                            )}
+                          >
+                            {message.content}
+                          </Markdown>
                         </div>
 
                       </div>
