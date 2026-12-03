@@ -16,6 +16,8 @@ import {
 	logAdminError,
 } from "@/lib/admin";
 import { getSearchResultsFromMemory } from "@/app/actions";
+import { isWeatherQuery } from "@/lib/weather-intent";
+import { getWeather, validCoords } from "@/lib/weather";
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -68,6 +70,10 @@ export const POST = async (request: Request): Promise<Response> => {
 		data?: BingResults;
 		input: string;
 		location?: string;
+		// Device GPS coordinates (only when the location is GPS-derived —
+		// the client sends them so the weather router doesn't have to
+		// geocode the label). Validated server-side before use.
+		coords?: { lat: number; lon: number };
 		messages?: { role: string; content: string }[];
 	};
 
@@ -75,6 +81,46 @@ export const POST = async (request: Request): Promise<Response> => {
 
 	if (!body.input || !user?.user) {
 		return new Response("Invalid request", { status: 400 });
+	}
+
+	// Intent router (Justin's 2026-12-03 request, part 1): the search
+	// now routes by what the question is. A weather question goes to
+	// Open-Meteo (free, no key) and comes back as structured data for
+	// the weather card — no Tavily search, no Gemini call, so it's
+	// instant. This runs before the Google key check because weather
+	// doesn't need Gemini at all. Anything that isn't weather, and any
+	// weather fetch that fails, falls through to the normal search
+	// below — never an error card for a weather question.
+	// Follow-ups (body.data set) never re-route: they're about the
+	// current topic, not a new weather question.
+	if (!body.data && isWeatherQuery(body.input)) {
+		const weather = await getWeather(
+			body.input,
+			body.location ?? null,
+			validCoords(body.coords),
+		);
+		if (weather) {
+			await incrStat("searches");
+			const streamData = new StreamData();
+			streamData.append({
+				type: "weather",
+				query: body.input,
+				data: weather,
+			} as unknown as JSONValue);
+			streamData.close();
+			// A one-line summary rides along as the text part (the
+			// weather card is what renders; this is a fallback so the
+			// stream still carries an answer).
+			const summary = `Currently ${Math.round(weather.current.temperature)}°F and ${weather.current.condition.toLowerCase()} in ${weather.location.label}. Feels like ${Math.round(weather.current.feelsLike)}°F.`;
+			const textStream = new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(summary));
+					controller.close();
+				},
+			}).pipeThrough(createStreamDataTransformer());
+			return new StreamingTextResponse(textStream, {}, streamData);
+		}
+		// Weather fetch failed — fall through to the normal search.
 	}
 
 	if (!googleApiKey) {
