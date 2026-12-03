@@ -27,6 +27,8 @@ import {
 } from "@/components/ui/credenza";
 import { useSearchParams, useRouter } from "next/navigation";
 import WebReferences from "@/components/web-references";
+import WeatherCard from "./WeatherCard";
+import type { WeatherResult } from "@/lib/weather";
 // (The "Orion" header wordmark is plain text again — reverted
 // 2026-12-01 ~22:30 CST to the original font-black styling from
 // production. The Comfortaa / Montserrat Alternates / traced-SVG
@@ -173,6 +175,11 @@ function ChatPage({ user }: { user: Session | null }) {
   const isDark = theme === 'dark';
   const [searchResultsData, setSearchResultsData] =
     useState<BingResults | null>(null);
+  // Weather result (Justin's 2026-12-03 request, intent router part 1):
+  // a weather question comes back as structured data for the weather
+  // card, not as search results — a separate state so the two views
+  // never mix. Only one of searchResultsData / weatherData is ever set.
+  const [weatherData, setWeatherData] = useState<WeatherResult | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   // The source whose verify card is open (Justin's 2026-12-02 request):
   // tapping a source chip shows the source plus the exact passage
@@ -261,6 +268,9 @@ function ChatPage({ user }: { user: Session | null }) {
   // arrives through useChat right after. A follow-up reuses the
   // results already on screen, so the route sends no sources then
   // and this does nothing.
+  // A weather question arrives the same way, as {type: "weather",
+  // query, data} — the weather card renders instead of the sources
+  // view (Justin's 2026-12-03 request, intent router part 1).
   useEffect(() => {
     if (!Array.isArray(chatData) || chatData.length === 0) return;
     for (let i = chatData.length - 1; i >= 0; i--) {
@@ -272,6 +282,16 @@ function ChatPage({ user }: { user: Session | null }) {
         entry.query === activeSearchQuery.current
       ) {
         setSearchResultsData(entry.results);
+        setIsSearching(false);
+        return;
+      }
+      if (
+        entry &&
+        entry.type === "weather" &&
+        entry.data &&
+        entry.query === activeSearchQuery.current
+      ) {
+        setWeatherData(entry.data as WeatherResult);
         setIsSearching(false);
         return;
       }
@@ -437,6 +457,26 @@ function ChatPage({ user }: { user: Session | null }) {
   };
   const [locationOverride, setLocationOverride] = useState<string | null>(null);
   const [locationInput, setLocationInput] = useState("");
+  // Device GPS coordinates for the current location (Justin's
+  // 2026-12-03 request, intent router part 1): stored alongside the
+  // label when the location is GPS-derived, so the weather router can
+  // fetch for the exact spot without geocoding the label. Null for a
+  // manually typed location (the server geocodes the label instead).
+  const [locationCoords, setLocationCoords] = useState<{
+    lat: number;
+    lon: number;
+  } | null>(null);
+  // Ref mirror of locationCoords for the geolocation watcher (the
+  // watcher callback is registered once and must see the latest spot).
+  const locationCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
+  // Ref mirror of locationPrecise for the same reason: a pending
+  // reverse-geocode must not apply after the user typed a manual
+  // location (the manual choice always wins).
+  const locationPreciseRef = useRef(false);
+  // Last reverse-geocode / position-check timestamps (refs so the
+  // watcher and the focus re-check share them without re-rendering).
+  const lastReverseAtRef = useRef(0);
+  const lastLocationCheckAtRef = useRef(0);
   // Precise location: set only from the device geolocation prompt (Auto in
   // the triangle menu). While false, the location is approximate (a typed
   // place) and the triangle button shows beside "Near …".
@@ -507,7 +547,29 @@ function ChatPage({ user }: { user: Session | null }) {
       }
       if (localStorage.getItem("opensearch-location-precise") === "1") {
         setLocationPrecise(true);
+        locationPreciseRef.current = true;
       }
+      // Stored GPS coordinates (only ever written for a GPS-derived
+      // location — a manual location removes the key).
+      const savedCoords = localStorage.getItem("opensearch-location-coords");
+      if (savedCoords) {
+        try {
+          const parsed = JSON.parse(savedCoords) as { lat?: unknown; lon?: unknown };
+          if (
+            typeof parsed.lat === "number" &&
+            typeof parsed.lon === "number" &&
+            Number.isFinite(parsed.lat) &&
+            Number.isFinite(parsed.lon)
+          ) {
+            setLocationCoords({ lat: parsed.lat, lon: parsed.lon });
+            locationCoordsRef.current = { lat: parsed.lat, lon: parsed.lon };
+          }
+        } catch {
+          // Corrupted entry — the weather router geocodes the label.
+        }
+      }
+      const checkedAt = Number(localStorage.getItem("opensearch-location-checked-at") ?? "0");
+      if (Number.isFinite(checkedAt)) lastLocationCheckAtRef.current = checkedAt;
     } catch {
       // Ignore storage failures.
     }
@@ -525,14 +587,20 @@ function ChatPage({ user }: { user: Session | null }) {
     const value = locationInput.trim();
     if (value) {
       try {
-        // A typed place is approximate, never precise.
+        // A typed place is approximate, never precise — and it has no
+        // GPS coordinates, so the stored ones go too (the server
+        // geocodes the label when it needs coordinates).
         localStorage.setItem("opensearch-location", value);
         localStorage.removeItem("opensearch-location-precise");
+        localStorage.removeItem("opensearch-location-coords");
       } catch {
         // Ignore storage failures.
       }
       setLocationOverride(value);
       setLocationPrecise(false);
+      locationPreciseRef.current = false;
+      setLocationCoords(null);
+      locationCoordsRef.current = null;
     }
     setMenuOpen(false);
   };
@@ -559,11 +627,26 @@ function ChatPage({ user }: { user: Session | null }) {
           try {
             localStorage.setItem("opensearch-location", data.location);
             localStorage.setItem("opensearch-location-precise", "1");
+            // Coordinates go with the label (Justin's 2026-12-03
+            // request, intent router part 1): the weather router
+            // fetches for this exact spot.
+            localStorage.setItem(
+              "opensearch-location-coords",
+              JSON.stringify({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+            );
+            localStorage.setItem(
+              "opensearch-location-checked-at",
+              String(Date.now()),
+            );
           } catch {
             // Ignore storage failures.
           }
+          lastLocationCheckAtRef.current = Date.now();
           setLocationOverride(data.location);
           setLocationPrecise(true);
+          locationPreciseRef.current = true;
+          setLocationCoords({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+          locationCoordsRef.current = { lat: pos.coords.latitude, lon: pos.coords.longitude };
           setShowLocationMenu(false);
           setLocationMenuMode(null);
           setLocationStatus(null);
@@ -592,16 +675,164 @@ function ChatPage({ user }: { user: Session | null }) {
     try {
       localStorage.setItem("opensearch-location", value);
       localStorage.removeItem("opensearch-location-precise");
+      localStorage.removeItem("opensearch-location-coords");
     } catch {
       // Ignore storage failures.
     }
     setLocationOverride(value);
     setLocationPrecise(false);
+    locationPreciseRef.current = false;
+    setLocationCoords(null);
+    locationCoordsRef.current = null;
     setPreciseManualInput("");
     setLocationMenuMode(null);
     setShowLocationMenu(false);
     setLocationStatus(null);
   };
+
+  // Location auto-update (Justin's 2026-12-03 request, part 2): the GPS
+  // location was detected once and never refreshed, so the app kept
+  // showing the old spot until the user tapped Auto again. Now a
+  // GPS-derived location follows the device: the position is watched,
+  // and only a real move re-resolves the label — so it stays current
+  // without spamming the (rate-limited) reverse-geocode lookup.
+  // A manually typed location is NEVER auto-updated: the user's own
+  // choice always wins, and the watcher only runs while the location
+  // is GPS-derived.
+  const LOCATION_MOVE_THRESHOLD_M = 500;
+  const LOCATION_MIN_REVERSE_GAP_MS = 60_000;
+  const LOCATION_STALE_CHECK_MS = 15 * 60_000;
+
+  const haversineM = (
+    a: { lat: number; lon: number },
+    b: { lat: number; lon: number },
+  ): number => {
+    const rad = (d: number) => (d * Math.PI) / 180;
+    const dLat = rad(b.lat - a.lat);
+    const dLon = rad(b.lon - a.lon);
+    const h =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.sqrt(h));
+  };
+
+  // Reverse-geocode one position and store it as the GPS location.
+  // Guarded twice: at most one lookup per minute, and never applied
+  // after the user switched to a manual location.
+  const applyGpsLocation = async (lat: number, lon: number) => {
+    const now = Date.now();
+    if (now - lastReverseAtRef.current < LOCATION_MIN_REVERSE_GAP_MS) return;
+    lastReverseAtRef.current = now;
+    try {
+      const r = await fetch(`/api/location/reverse?lat=${lat}&lon=${lon}`);
+      if (!r.ok) return;
+      const data = (await r.json()) as { location?: string };
+      if (!data.location) return;
+      // The user may have typed a manual location while this lookup
+      // was in flight — the manual choice wins, so drop the result.
+      if (!locationPreciseRef.current) return;
+      // Same label as before (a move inside the same city): still
+      // update the coordinates, but don't churn the label.
+      try {
+        localStorage.setItem("opensearch-location", data.location);
+        localStorage.setItem("opensearch-location-precise", "1");
+        localStorage.setItem(
+          "opensearch-location-coords",
+          JSON.stringify({ lat, lon }),
+        );
+        localStorage.setItem(
+          "opensearch-location-checked-at",
+          String(Date.now()),
+        );
+      } catch {
+        // Ignore storage failures.
+      }
+      setLocationOverride(data.location);
+      setLocationCoords({ lat, lon });
+      locationCoordsRef.current = { lat, lon };
+    } catch {
+      // Lookup failed — keep the old location; the next move retries.
+    }
+  };
+
+  // Watch the device position while the location is GPS-derived.
+  // Low accuracy is enough for a "City, State" label and is kinder
+  // to the battery than the high-accuracy one-shot Auto above.
+  useEffect(() => {
+    if (!locationPrecise) return;
+    if (!("geolocation" in navigator)) return;
+    const onPosition = (pos: GeolocationPosition) => {
+      lastLocationCheckAtRef.current = Date.now();
+      try {
+        localStorage.setItem(
+          "opensearch-location-checked-at",
+          String(Date.now()),
+        );
+      } catch {
+        // Ignore storage failures.
+      }
+      const next = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      const prev = locationCoordsRef.current;
+      // Small movements (GPS jitter, walking around the house) don't
+      // re-resolve — only a real move does.
+      if (prev && haversineM(prev, next) < LOCATION_MOVE_THRESHOLD_M) return;
+      void applyGpsLocation(next.lat, next.lon);
+    };
+    const watchId = navigator.geolocation.watchPosition(onPosition, () => {}, {
+      enableHighAccuracy: false,
+      timeout: 10000,
+      maximumAge: 60000,
+    });
+    return () => navigator.geolocation.clearWatch(watchId);
+    // The watcher only runs while the location is GPS-derived; the
+    // helpers it calls read refs, not state, so they stay current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locationPrecise]);
+
+  // Re-check on open / focus: the watcher pauses while the app is
+  // backgrounded, so a return after a while (or a fresh session with a
+  // stale stored spot) takes one fresh position and re-resolves only
+  // if the device actually moved. Skipped when the last check was
+  // recent — the watcher already covers the app while it's open.
+  useEffect(() => {
+    if (!locationPrecise) return;
+    const recheck = () => {
+      if (!locationPreciseRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastLocationCheckAtRef.current < LOCATION_STALE_CHECK_MS) return;
+      if (!("geolocation" in navigator)) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          lastLocationCheckAtRef.current = Date.now();
+          try {
+            localStorage.setItem(
+              "opensearch-location-checked-at",
+              String(Date.now()),
+            );
+          } catch {
+            // Ignore storage failures.
+          }
+          const next = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+          const prev = locationCoordsRef.current;
+          if (prev && haversineM(prev, next) < LOCATION_MOVE_THRESHOLD_M) return;
+          void applyGpsLocation(next.lat, next.lon);
+        },
+        () => {},
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+      );
+    };
+    window.addEventListener("focus", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    // One check when the effect starts (a fresh session with a stale
+    // stored spot), unless the watcher already checked recently.
+    recheck();
+    return () => {
+      window.removeEventListener("focus", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locationPrecise]);
 
   // Follow-up: append the question to the same chat, with the same search
   // results as context, so the model answers about the current topic.
@@ -618,6 +849,7 @@ function ChatPage({ user }: { user: Session | null }) {
           input: q,
           location:
             searchResultsData.location ?? effectiveLocation ?? undefined,
+          coords: locationCoords ?? undefined,
         },
       },
     );
@@ -686,7 +918,10 @@ function ChatPage({ user }: { user: Session | null }) {
     // stale answer. The results view returns when the new sources land
     // via the chatData effect. Follow-ups do not go through here
     // (submitFollowUp appends directly), so they keep their results.
+    // A weather card is cleared the same way — the new result (weather
+    // or normal) replaces it.
     setSearchResultsData(null);
+    setWeatherData(null);
 
     try {
       // One-call pipeline (Justin's 2026-12-02 request): the search now
@@ -728,11 +963,12 @@ function ChatPage({ user }: { user: Session | null }) {
           body: {
             input: query,
             location: effectiveLocation ?? undefined,
+            coords: locationCoords ?? undefined,
           }
         })
       }
 
-      handleSubmit(e, { body: { input: query, location: effectiveLocation ?? undefined } });
+      handleSubmit(e, { body: { input: query, location: effectiveLocation ?? undefined, coords: locationCoords ?? undefined } });
     } catch (error) {
       console.error('Search error:', error);
       setIsSearching(false);
@@ -760,6 +996,7 @@ function ChatPage({ user }: { user: Session | null }) {
         setIsSearching(false);
         stop();
         setSearchResultsData(null);
+        setWeatherData(null);
         setMessages([]);
         setInput("");
       }
@@ -774,6 +1011,7 @@ function ChatPage({ user }: { user: Session | null }) {
     setIsSearching(false);
     stop();
     setSearchResultsData(null);
+    setWeatherData(null);
     setMessages([]);
     setInput("");
     router.push("/", { scroll: false });
@@ -878,7 +1116,7 @@ function ChatPage({ user }: { user: Session | null }) {
       <div className="absolute flex max-h-screen h-full overflow-hidden items-center justify-center w-full -z-10 blur-xl">
         {/* Once the answer loads, the blobs glide to the screen edges and
             stay there as a glow, leaving a clear middle to read against. */}
-        <Blobs dark={isDark} settled={!!searchResultsData} />
+        <Blobs dark={isDark} settled={!!(searchResultsData || weatherData)} />
       </div>
       <main className="min-h-screen flex flex-col items-center p-8 md:pt-16 md:px-16 max-md:min-h-0 max-md:h-full max-md:overflow-hidden max-md:px-4 max-md:pt-1 max-md:pb-0">
         <div className="sticky top-0 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex py-2">
@@ -1154,7 +1392,7 @@ function ChatPage({ user }: { user: Session | null }) {
                   own, under the search box — one per page). Only while the
                   browser offers an install prompt and the app is not
                   installed yet; once installed it goes away. */}
-              {installPrompt && !isInstalled && searchResultsData && (
+              {installPrompt && !isInstalled && (searchResultsData || weatherData) && (
                 <button
                   type="button"
                   onClick={promptInstall}
@@ -1293,7 +1531,7 @@ function ChatPage({ user }: { user: Session | null }) {
         {/* On mobile the results view is an app shell: the answer scrolls
             and the sources stay pinned to the bottom. Desktop keeps the
             normal page scroll with sources below the answer. */}
-        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${searchResultsData ? 'justify-start' : 'justify-center'}`}>
+        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${(searchResultsData || weatherData) ? 'justify-start' : 'justify-center'}`}>
           {searchResultsData ? (
             <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
               <div
@@ -1553,6 +1791,44 @@ function ChatPage({ user }: { user: Session | null }) {
                     <WebReferences searchResults={searchResultsData} />
                   </div>
                 </div>
+              </div>
+            </div>
+          ) : weatherData ? (
+            // Weather view (Justin's 2026-12-03 request, intent router
+            // part 1): a weather question renders the structured card,
+            // not the normal answer + sources. No follow-up composer
+            // here (follow-ups need search results) and no copy/share
+            // (there is no answer text) — just the card and New search.
+            <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
+              <div
+                ref={answerScrollRef}
+                className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1"
+              >
+                <div className="flex gap-4 font-bold text-2xl">
+                  <Image
+                    src={logo}
+                    alt="Orion"
+                    width={23}
+                    height={32}
+                    className="shrink-0 mt-1"
+                  />
+                  <span>{weatherData.query}</span>
+                </div>
+                <WeatherCard data={weatherData} />
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={goHome}
+                  title="New search"
+                  aria-label="New search"
+                  className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 p-2.5 shadow flex items-center justify-center"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                </button>
               </div>
             </div>
           ) : (
