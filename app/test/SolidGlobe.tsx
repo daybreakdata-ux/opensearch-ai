@@ -9,33 +9,60 @@ import { LAND_MASK_B64, LAND_MASK_W, LAND_MASK_H } from './landMask';
 // SMOOTH sphere instead of dots — the 30,000-dot version stuttered on
 // his moto g power 2025, and he asked "does it have to be dots".
 //
-// FIRST ATTEMPT (2026-12-03, deployment opensearch-ilspggs4w): the
-// sphere was drawn as vertical texture strips — one texture column
-// per 6px-wide strip, from a texture built with only a 2x2 box
-// average of the 1-bit mask. Justin: "Terrible." He was right: the
-// continents came out as big blocky pixels with stair-step edges.
-// A Python replica of that exact strip renderer reproduced the
-// defect pixel-for-pixel, so the cause is known, not guessed: each
-// 6px strip samples ONE texture column and stretches a 3px slice
-// across the strip, so the coastline is quantized to 6px vertical
-// slabs, and the 2x2 box gives only a 1-texel, 5-level transition.
+// FIRST ATTEMPT (deployment opensearch-ilspggs4w): vertical texture
+// strips — the continents came out as big blocky pixels. Justin:
+// "Terrible."
 //
-// THIS VERSION: the sphere is a real textured sphere in WebGL —
-// a UV-sphere mesh with the land mask as a texture, sampled with
-// bilinear filtering + mipmaps, lit by a shader. That is proper
-// per-pixel texture mapping, so coastlines are smooth curves.
-// Validated with a Python replica of the exact shader math at phone
-// size before building: smooth coastlines, bright cyan land, dark
-// shaded ocean (see /tmp/solid_fixed2.png + the 2x crop).
-// The texture is also fixed at the source: the 1-bit mask is now
-// blurred with a proper 5-tap Gaussian (sigma 1.1) so the coastline
-// has a real ~3-texel anti-aliased transition instead of the 2x2 box.
+// SECOND ATTEMPT (deployment opensearch-9nw2n9mcv): a real textured
+// sphere in WebGL — a 96x48 UV-sphere mesh with bilinear + mipmap
+// texture sampling. Coastlines were smooth, but Justin's video
+// (2026-12-03) showed three bugs:
+//   1. Vertical rotation mirrors halfway — the vertex shader sets
+//      gl_Position.z = 0 for ALL vertices, so the depth test is a
+//      tie and the first-drawn triangle wins; the back hemisphere
+//      bleeds through, and when the front/back boundary sweeps
+//      across the globe during a vertical drag the texture reads
+//      mirrored. (Reproduced: the tie is in the shader source.)
+//   2. Weird horizontal lines that stick — their period matches the
+//      mesh's 48 latitude rows exactly (measured from the video
+//      frames), and they appear/disappear with rotation. The mesh
+//      rows are the only thing with that period.
+//   3. A circle at the North Pole — the UV-sphere pole fan (all
+//      longitude triangles converge at one vertex) plus the
+//      equirectangular texture's pole singularity smear the
+//      Arctic's top rows into a ring + pinwheel around the pole.
+//      (Reproduced in a Python replica: the ring + pinwheel are
+//      visible in the render, and a polar projection of the raw
+//      land mask shows the same ring in the data near the pole.)
+//
+// THIS VERSION (raycast sphere): the mesh is gone. The sphere is a
+// single fullscreen quad; the fragment shader computes the sphere
+// intersection per pixel, derives lat/lon analytically from the
+// rotated 3D point, and samples the texture. That removes all three
+// root causes at once: no mesh rows (no stripes), no pole fan and no
+// overlapping front/back geometry (no mirroring, no depth tie), and
+// the pole is a single analytic point, not a fan of triangles.
+// The texture is also fixed at the source: the land-factor
+// smoothstep is BAKED into the texture (the old shader applied
+// smoothstep AFTER the mipmap averaging, and that nonlinear step on
+// the averaged green draws a sharp ring), so the shader recovers the
+// land factor with a linear map and the mipmaps average the land
+// factor itself. The `n` brightness variation is dropped — it
+// corrupted the green->land recovery and drew a diagonal hatch.
+// A pole fade in the shader blends the land factor to a uniform cap
+// near the poles (north -> ocean, south -> land), so the pole
+// singularity has nothing to smear into a ring. The colour is
+// computed FROM the (faded) land factor, so the fade changes the
+// colour, not just the shading.
+// Validated with a Python replica of the exact raycast math at phone
+// size before building: clean at the Americas view that was heavily
+// striped in the video, no mirroring through a vertical drag, and
+// the pole renders as a smooth dark cap with no ring or pinwheel.
 // If WebGL is unavailable (or a shader fails to compile), the sphere
-// falls back to the strip renderer with the blurred texture and
-// 2px strips — degraded, but far smoother than the first attempt.
-// The emission particles, rim crescent, and south-pole glow are
-// still drawn on a 2D canvas stacked on top of the WebGL canvas.
-// No per-dot drawing for the sphere: one draw call, ~9k triangles.
+// falls back to the strip renderer with the baked texture and 2px
+// strips. The emission particles, rim crescent, and south-pole glow
+// are still drawn on a 2D canvas stacked on top of the WebGL canvas.
+// No per-dot drawing for the sphere: one quad, one draw call.
 //
 // The globe is sized from the viewport, same rule as the live globe:
 // about 85% of the screen width in portrait, capped by viewport
@@ -79,22 +106,52 @@ function gaussianKernel(): number[] {
 
 // Pre-render the land mask into an offscreen texture canvas (built
 // once, reused every frame — the sphere is never re-rasterized).
-// Land = bright cyan with a whisper of brightness variation; ocean =
-// dark navy (slightly raised so the sphere is not a flat black disc).
-// The mask is blurred with a separable 5-tap Gaussian (wraps
-// horizontally, clamps vertically) so coastlines have a real smooth
-// transition. The texture is OPAQUE (alpha 255 everywhere): the
-// shader derives land-ness from the green channel (ocean green is
-// 16/255, land green is ~225/255, and the blur makes the transition
-// smooth), because storing land-ness in the alpha channel would
-// destroy the ocean RGB — a 2D canvas stores pixels premultiplied,
-// so an ocean texel with alpha 0 uploads as pure black and the
-// ocean would lose its navy tint and its diffuse shading.
+// The land-factor smoothstep is BAKED into the texture: the old
+// shader applied smoothstep(0.15, 0.85, tex.g) AFTER the mipmap
+// averaging, and that nonlinear step on the averaged green is what
+// draws a sharp ring (the longitude-averaged land fraction crosses
+// the smoothstep edge at one latitude). Baking it means the mipmaps
+// average the land factor itself (linear, so correct) and the shader
+// recovers it with a linear map — no nonlinear step after averaging.
+// The shader's old smoothstep(0.15, 0.85) on green/255 is
+// smoothstep(0.1065, 0.9605) on the blurred land fraction v, so
+// that is what is baked. Land = bright cyan; ocean = dark navy
+// (slightly raised so the sphere is not a flat black disc).
+// The texture is OPAQUE (alpha 255 everywhere): the shader derives
+// land-ness from the green channel (ocean green is 16/255, land
+// green is ~225/255), because storing land-ness in the alpha channel
+// would destroy the ocean RGB — a 2D canvas stores pixels
+// premultiplied, so an ocean texel with alpha 0 uploads as pure
+// black and the ocean would lose its navy tint and its diffuse
+// shading. The `n` brightness variation is dropped: it corrupted
+// the green->land recovery and drew a diagonal hatch on the land.
+// One data fix: row 53 of the raw mask is 99% land while its
+// neighbours are ~40-46% (a rasterization spike) — it is replaced
+// by the average of rows 52 and 54 before blurring, so it does not
+// draw as a bright horizontal line around the pole.
 function buildTexture(): HTMLCanvasElement {
   const mask = decodeMask();
   const W = LAND_MASK_W;
   const H = LAND_MASK_H;
   const k = gaussianKernel();
+  // Fix the row-53 spike in the raw mask (99% land vs ~40-46% in
+  // rows 52/54) by replacing it with the neighbour average.
+  const row53 = new Uint8Array(W);
+  const row52 = new Uint8Array(W);
+  const row54 = new Uint8Array(W);
+  for (let x = 0; x < W; x++) {
+    row52[x] = maskAt(mask, x, 52);
+    row53[x] = maskAt(mask, x, 53);
+    row54[x] = maskAt(mask, x, 54);
+  }
+  let spike = 0;
+  for (let x = 0; x < W; x++) if (row53[x] === 1) spike++;
+  const maskFixed = (x: number, y: number): number => {
+    if (y === 53 && spike > W * 0.9) {
+      return (row52[x] + row54[x]) / 2;
+    }
+    return maskAt(mask, x, y);
+  };
   // Separable blur of the 1-bit mask -> land value in [0, 1].
   const tmp = new Float32Array(W * H);
   const land = new Float32Array(W * H);
@@ -103,7 +160,7 @@ function buildTexture(): HTMLCanvasElement {
       let s = 0;
       for (let t = -2; t <= 2; t++) {
         const xi = ((x + t) % W + W) % W;
-        s += k[t + 2] * maskAt(mask, xi, y);
+        s += k[t + 2] * maskFixed(xi, y);
       }
       tmp[y * W + x] = s;
     }
@@ -127,12 +184,14 @@ function buildTexture(): HTMLCanvasElement {
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const v = Math.max(0, Math.min(1, land[y * W + x]));
-      // Subtle brightness variation so the land is not a flat slab.
-      const n = 0.92 + 0.16 * ((((x * 7 + y * 13) % 5) + 5) % 5) / 4;
+      // Baked smoothstep: the shader's old smoothstep(0.15, 0.85)
+      // on green/255 == smoothstep(0.1065, 0.9605) on v.
+      const t = Math.max(0, Math.min(1, (v - 0.1065) / (0.9605 - 0.1065)));
+      const L = t * t * (3 - 2 * t);
       const i = (y * W + x) * 4;
-      d[i] = 4 + (0 * n - 4) * v;
-      d[i + 1] = 16 + (225 * n - 16) * v;
-      d[i + 2] = 30 + (255 * n - 30) * v;
+      d[i] = 4 + (0 - 4) * L;
+      d[i + 1] = 16 + (225 - 16) * L;
+      d[i + 2] = 30 + (255 - 30) * L;
       d[i + 3] = 255;
     }
   }
@@ -140,42 +199,68 @@ function buildTexture(): HTMLCanvasElement {
   return c;
 }
 
-// ── WebGL sphere ────────────────────────────────────────────────────
+// ── WebGL raycast sphere ────────────────────────────────────────────
+// One fullscreen quad; the fragment shader raycasts the sphere per
+// pixel. No mesh, so no latitude rows, no pole fan, no depth tie,
+// no UV seam in geometry, and no back hemisphere to bleed through.
 const VS_SRC = `
-attribute vec3 aPos;
-attribute vec2 aUv;
-uniform mat3 uRot;
-uniform vec2 uCanvas;
-uniform vec2 uCenter;
-uniform float uR;
-varying vec3 vN;
+attribute vec2 aPos;
 varying vec2 vUv;
 void main() {
-  vec3 rn = uRot * aPos;
-  vN = rn;
-  vUv = aUv;
-  vec2 sp = uCenter + vec2(rn.x, -rn.y) * uR;
-  gl_Position = vec4(sp.x / uCanvas.x * 2.0 - 1.0, 1.0 - sp.y / uCanvas.y * 2.0, 0.0, 1.0);
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
 }
 `;
 
 const FS_SRC = `
 precision mediump float;
-varying vec3 vN;
 varying vec2 vUv;
 uniform sampler2D uTex;
 uniform vec3 uLight;
+uniform mat3 uRotInv;
+uniform vec2 uCanvas;
+uniform vec2 uCenter;
+uniform float uR;
 void main() {
-  vec4 tex = texture2D(uTex, vUv);
-  vec3 n = normalize(vN);
+  // Pixel position, y down from the top (matches the 2D canvas).
+  vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uCanvas;
+  vec2 dd = (p - uCenter) / uR;
+  float r2 = dot(dd, dd);
+  if (r2 > 1.0) discard;
+  // View-space point on the front hemisphere, y up.
+  vec3 vp = vec3(dd.x, -dd.y, sqrt(1.0 - r2));
+  // Object-space point (inverse rotation).
+  vec3 op = uRotInv * vp;
+  float lat = asin(clamp(op.y, -1.0, 1.0));
+  float lon = atan(op.z, op.x);
+  float u = (lon + 3.14159265) / 6.2831853;
+  float v = (1.5707963 - lat) / 3.14159265;
+  vec4 tex = texture2D(uTex, vec2(u, v));
+  // Land factor recovered LINEARLY (the smoothstep is baked into
+  // the texture, so the mipmaps average the land factor itself).
+  float land = clamp((tex.g - 0.0627) / 0.8196, 0.0, 1.0);
+  // Pole fade: near the poles the equirectangular texture is
+  // singular (longitude converges and the top rows smear into a
+  // ring + pinwheel), so blend to a uniform cap — north pole to
+  // ocean (dark, geographically correct), south pole to land
+  // (Antarctica). The fade is narrow (85..90 deg) and sits entirely
+  // inside the Arctic Ocean / Antarctica, so its edge is invisible
+  // (it blends with the surrounding ocean/land) and draws no new
+  // ring — a wide fade would draw a circular boundary of its own.
+  // The colour is computed FROM the faded land factor, so the fade
+  // changes the colour, not just the shading.
+  float latDeg = lat * 57.29578;
+  float fn = smoothstep(85.0, 90.0, latDeg);
+  float fs = smoothstep(85.0, 90.0, -latDeg);
+  land = land * (1.0 - fn);
+  land = land * (1.0 - fs) + fs;
+  vec3 ocean = vec3(0.0157, 0.0627, 0.1176);
+  vec3 landC = vec3(0.0, 0.8824, 1.0);
+  vec3 base = mix(ocean, landC, land);
+  vec3 n = normalize(vp);
   float diff = max(dot(n, uLight), 0.0);
-  // Land-ness from the green channel (ocean ~0.06, land ~0.9; the
-  // blur makes the transition smooth). Land stays bright like the
-  // video; the ocean gets the full diffuse range so the sphere
-  // still reads as a shaded globe, not a flat black disc.
-  float land = smoothstep(0.15, 0.85, tex.g);
   float shade = mix(0.38 + 0.62 * diff, 0.82 + 0.18 * diff, land);
-  vec3 col = tex.rgb * shade;
+  vec3 col = base * shade;
   float fres = pow(1.0 - max(n.z, 0.0), 3.0);
   col += vec3(0.0, 0.85, 1.0) * fres * 0.18 * (0.4 + 0.6 * diff);
   gl_FragColor = vec4(col, 1.0);
@@ -185,12 +270,11 @@ void main() {
 type GLState = {
   gl: WebGLRenderingContext;
   prog: WebGLProgram;
-  uRot: WebGLUniformLocation | null;
+  uRotInv: WebGLUniformLocation | null;
   uCanvas: WebGLUniformLocation | null;
   uCenter: WebGLUniformLocation | null;
   uR: WebGLUniformLocation | null;
   uLight: WebGLUniformLocation | null;
-  indexCount: number;
 };
 
 function compileShader(
@@ -209,34 +293,6 @@ function compileShader(
   return sh;
 }
 
-function buildSphereGeometry(nLon = 96, nLat = 48) {
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  for (let i = 0; i <= nLat; i++) {
-    const lat = Math.PI / 2 - (i / nLat) * Math.PI; // +90 .. -90
-    const y = Math.sin(lat);
-    const r = Math.cos(lat);
-    for (let j = 0; j <= nLon; j++) {
-      const lon = -Math.PI + (j / nLon) * 2 * Math.PI;
-      positions.push(r * Math.cos(lon), y, r * Math.sin(lon));
-      uvs.push(j / nLon, i / nLat);
-    }
-  }
-  for (let i = 0; i < nLat; i++) {
-    for (let j = 0; j < nLon; j++) {
-      const a = i * (nLon + 1) + j;
-      const b = a + nLon + 1;
-      indices.push(a, b, a + 1, b, b + 1, a + 1);
-    }
-  }
-  return {
-    positions: new Float32Array(positions),
-    uvs: new Float32Array(uvs),
-    indices: new Uint16Array(indices),
-  };
-}
-
 function initGL(
   canvas: HTMLCanvasElement,
   textureCanvas: HTMLCanvasElement,
@@ -244,7 +300,6 @@ function initGL(
   const gl = canvas.getContext('webgl', {
     alpha: true,
     antialias: true,
-    depth: true,
   }) as WebGLRenderingContext | null;
   if (!gl) return null;
   const vs = compileShader(gl, gl.VERTEX_SHADER, VS_SRC);
@@ -258,22 +313,17 @@ function initGL(
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   gl.useProgram(prog);
 
-  const geo = buildSphereGeometry();
-  const posBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, geo.positions, gl.STATIC_DRAW);
+  // Fullscreen quad (two triangles), clip space -1..1.
+  const quad = new Float32Array([
+    -1, -1, 1, -1, -1, 1,
+    1, -1, 1, 1, -1, 1,
+  ]);
+  const quadBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
   const aPos = gl.getAttribLocation(prog, 'aPos');
   gl.enableVertexAttribArray(aPos);
-  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
-  const uvBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, geo.uvs, gl.STATIC_DRAW);
-  const aUv = gl.getAttribLocation(prog, 'aUv');
-  gl.enableVertexAttribArray(aUv);
-  gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
-  const idxBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -284,21 +334,16 @@ function initGL(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.generateMipmap(gl.TEXTURE_2D);
 
-  // No face culling: winding mistakes would make the sphere vanish,
-  // and the depth test already hides the back hemisphere.
-  gl.disable(gl.CULL_FACE);
-  gl.enable(gl.DEPTH_TEST);
   gl.clearColor(0, 0, 0, 0);
 
   return {
     gl,
     prog,
-    uRot: gl.getUniformLocation(prog, 'uRot'),
+    uRotInv: gl.getUniformLocation(prog, 'uRotInv'),
     uCanvas: gl.getUniformLocation(prog, 'uCanvas'),
     uCenter: gl.getUniformLocation(prog, 'uCenter'),
     uR: gl.getUniformLocation(prog, 'uR'),
     uLight: gl.getUniformLocation(prog, 'uLight'),
-    indexCount: geo.indices.length,
   };
 }
 
@@ -350,7 +395,7 @@ const LIGHT_N: [number, number, number] = [
 ];
 
 // Strip fallback only (WebGL unavailable): finer 2px strips + the
-// blurred texture, so the degraded path is still far smoother than
+// baked texture, so the degraded path is still far smoother than
 // the first attempt. Vertical segment edges (fraction of the strip's
 // half-height, denser near the poles where latitude changes fastest).
 const COL_W = 2;
@@ -371,7 +416,10 @@ function SolidGlobe({ dark = false }: { dark?: boolean }) {
   // Drag-to-rotate state — same pattern as the live globe: phi/theta
   // refs, velocity gives inertia after release, decaying back to the
   // steady auto-rotate. dPhi = +dx so a right swipe rotates the globe
-  // the same way your thumb moves.
+  // the same way your thumb moves. Theta is clamped to +/-1 rad
+  // (about 57 deg) so the pole is a hard stop, never a flip — and
+  // with the raycast there is no back hemisphere to bleed through,
+  // so a vertical drag can no longer mirror the globe.
   const phiRef = useRef(0.9);
   const thetaRef = useRef(0.2);
   const isDraggingRef = useRef(false);
@@ -498,27 +546,29 @@ function SolidGlobe({ dark = false }: { dark?: boolean }) {
 
       // ── Solid sphere ──
       if (glState) {
-        // WebGL textured sphere: one draw call, proper per-pixel
-        // texture mapping, so coastlines are smooth curves.
+        // Raycast sphere: one fullscreen quad, per-pixel lat/lon.
+        // No mesh, so no latitude rows, no pole fan, no depth tie,
+        // and no back hemisphere to bleed through and mirror.
         const { gl } = glState;
         gl.viewport(0, 0, canvasGl.width, canvasGl.height);
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.clear(gl.COLOR_BUFFER_BIT);
         const bx = rotateVec(1, 0, 0);
         const by = rotateVec(0, 1, 0);
         const bz = rotateVec(0, 0, 1);
+        // uRotInv is R transpose: columns are the rows of R.
         gl.uniformMatrix3fv(
-          glState.uRot,
+          glState.uRotInv,
           false,
-          new Float32Array([bx.x, bx.y, bx.z, by.x, by.y, by.z, bz.x, bz.y, bz.z]),
+          new Float32Array([bx.x, by.x, bz.x, bx.y, by.y, bz.y, bx.z, by.z, bz.z]),
         );
         gl.uniform2f(glState.uCanvas, canvasGl.width, canvasGl.height);
         gl.uniform2f(glState.uCenter, (size / 2) * dpr, (size / 2) * dpr);
         gl.uniform1f(glState.uR, R * dpr);
         gl.uniform3f(glState.uLight, LIGHT_N[0], LIGHT_N[1], LIGHT_N[2]);
-        gl.drawElements(gl.TRIANGLES, glState.indexCount, gl.UNSIGNED_SHORT, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
       } else {
         // ── Fallback: vertical texture strips (WebGL unavailable) ──
-        // Same mapping as the first attempt, but with the blurred
+        // Same mapping as the first attempt, but with the baked
         // texture and 2px strips — far smoother than the blocky
         // version Justin rejected.
         const W = LAND_MASK_W;
@@ -556,8 +606,8 @@ function SolidGlobe({ dark = false }: { dark?: boolean }) {
             );
           }
         }
-        // Diffuse + limb fade, clipped to the disc (WebGL path does
-        // this in the shader instead).
+        // Diffuse + limb fade, clipped to the disc (the raycast
+        // shader does this per-pixel instead).
         ctx.save();
         ctx.beginPath();
         ctx.arc(cx, cy, R, 0, Math.PI * 2);
