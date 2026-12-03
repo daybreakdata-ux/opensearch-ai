@@ -23,9 +23,10 @@ import { LAND_MASK_B64, LAND_MASK_W, LAND_MASK_H } from './landMask';
 //   steady state so the globe never depletes.
 // - The globe rotates slowly; the halo and rim travel with it.
 //
-// Land data: cobe's own 256x128 1-bit world map (white = land),
-// packed in ./landMask.ts. Dots are rejection-sampled from it, so the
-// continents match a real world map.
+// Land data: Natural Earth land polygons (world-atlas land-50m),
+// rasterized to a 1024x512 1-bit map in ./landMask.ts. Dots are
+// rejection-sampled from it, area-correctly (uniform on the sphere),
+// so the continents match a real world map with crisp 50m coastlines.
 
 // The globe is sized from the viewport, same rule as the live globe:
 // about 85% of the screen width in portrait, capped by viewport
@@ -54,30 +55,40 @@ function isLand(mask: Uint8Array, x: number, y: number): boolean {
 }
 
 type LandDot = {
-  lat: number; // radians, +90 = north pole
-  lon: number; // radians
+  // Unit vector on the sphere, precomputed at sample time so the frame
+  // loop never does trig per dot (that is what makes 30,000 dots
+  // affordable — per frame each dot is only a rotation + a draw).
+  x: number;
+  y: number;
+  z: number;
   bright: number; // 0.55..1 per-dot brightness variation
-  size: number; // 0.7..1.3 per-dot size variation
+  size: number; // 0.8..1.2 per-dot size variation
 };
+
+const LAND_DOT_COUNT = 30000;
 
 function sampleLandDots(count: number): LandDot[] {
   const mask = decodeMask();
   const dots: LandDot[] = [];
   let guard = 0;
   while (dots.length < count && guard++ < count * 40) {
-    const x = Math.random() * LAND_MASK_W;
-    const y = Math.random() * LAND_MASK_H;
+    // Sample uniformly ON the sphere (lat = asin(2u-1)), not uniformly
+    // in mask pixels — equirectangular pixels near the poles cover far
+    // less area, so pixel-uniform sampling over-densifies the poles.
+    // Area-correct sampling keeps the dot density even everywhere, and
+    // the 1024x512 mask has real polar land (Antarctica, Arctic
+    // islands), so no pole-cap thinning is needed any more.
+    const lat = Math.asin(Math.random() * 2 - 1);
+    const lon = Math.random() * Math.PI * 2 - Math.PI;
+    const x = ((lon + Math.PI) / (Math.PI * 2)) * LAND_MASK_W;
+    const y = ((Math.PI / 2 - lat) / Math.PI) * LAND_MASK_H;
     if (!isLand(mask, x, y)) continue;
-    const lon = (x / LAND_MASK_W) * Math.PI * 2 - Math.PI;
-    const lat = Math.PI / 2 - (y / LAND_MASK_H) * Math.PI;
-    // Thin the solid pole caps in cobe's map (its top/bottom rows are
-    // all land) so the poles are not a solid bright band.
-    if (Math.abs(lat) > (80 * Math.PI) / 180 && Math.random() > 0.4) continue;
     dots.push({
-      lat,
-      lon,
+      x: Math.cos(lat) * Math.cos(lon),
+      y: Math.sin(lat),
+      z: Math.cos(lat) * Math.sin(lon),
       bright: 0.55 + Math.random() * 0.45,
-      size: 0.7 + Math.random() * 0.6,
+      size: 0.8 + Math.random() * 0.4,
     });
   }
   return dots;
@@ -195,8 +206,8 @@ function ParticleGlobe({ dark = false, showArcs = false }: { dark?: boolean; sho
   const showArcsRef = useRef(showArcs);
   showArcsRef.current = showArcs;
 
-  // Land dots: sampled once, in lat/lon, so they survive resizes.
-  const landDots = useMemo(() => sampleLandDots(8000), []);
+  // Land dots: sampled once, as unit vectors, so they survive resizes.
+  const landDots = useMemo(() => sampleLandDots(LAND_DOT_COUNT), []);
   // Arc paths: precomputed once.
   const arcPaths = useMemo(() => CDN_ARCS.map((a) => arcPath(a.from, a.to)), []);
   // Glow sprite: rendered once.
@@ -251,48 +262,10 @@ function ParticleGlobe({ dark = false, showArcs = false }: { dark?: boolean; sho
     const cy = size / 2;
     const scale = R / 240; // dot sizes are tuned at R = 240
 
-    // Rotate a lat/lon point by (phi, theta) into view space.
-    const rotate = (lat: number, lon: number, phi: number, theta: number) => {
-      const x = Math.cos(lat) * Math.cos(lon);
-      const y = Math.sin(lat);
-      const z = Math.cos(lat) * Math.sin(lon);
-      const cp = Math.cos(phi);
-      const sp = Math.sin(phi);
-      const ct = Math.cos(theta);
-      const st = Math.sin(theta);
-      const x2 = x * cp + z * sp;
-      const z2 = -x * sp + z * cp;
-      const y3 = y * ct - z2 * st;
-      const z3 = y * st + z2 * ct;
-      return { x: x2, y: y3, z: z3 };
-    };
-
-    // Spawn one emission particle at a random near-limb surface point
-    // (front hemisphere, projected radius 0.7..1.0 of R), converted to
-    // world space with the CURRENT rotation so it stays put once
-    // detached while the globe keeps turning under it.
-    const spawnParticle = (phi: number, theta: number) => {
-      for (let tries = 0; tries < 8; tries++) {
-        const lat = Math.asin(Math.random() * 2 - 1);
-        const lon = Math.random() * Math.PI * 2 - Math.PI;
-        const p = rotate(lat, lon, phi, theta);
-        if (p.z > 0 && p.z < 0.5) {
-          const life =
-            PARTICLE_LIFE_MIN + Math.random() * (PARTICLE_LIFE_MAX - PARTICLE_LIFE_MIN);
-          particlesRef.current.push({
-            wx: p.x,
-            wy: p.y,
-            wz: p.z,
-            dist: 1,
-            age: 0,
-            life,
-            size: 3.0 + Math.random() * 0.8,
-            speed: PARTICLE_MAX_DIST / life,
-          });
-          return;
-        }
-      }
-    };
+    // Rotation helpers live inside draw() (below), where the current
+    // phi/theta are read from refs each frame — the per-frame sin/cos
+    // are computed once there and shared by both helpers, and land
+    // dots use precomputed unit vectors so there is no trig per dot.
 
     let raf = 0;
     let lastT = performance.now();
@@ -314,6 +287,55 @@ function ParticleGlobe({ dark = false, showArcs = false }: { dark?: boolean; sho
       }
       const phi = phiRef.current;
       const theta = thetaRef.current;
+
+      // Rotation helpers — the per-frame sin/cos are computed once
+      // here and shared. Land dots use precomputed unit vectors, so
+      // there is no trig per dot (that is what makes 30,000 dots
+      // affordable); lat/lon points (arcs, south pole, spawns) go
+      // through rotate(), which converts then rotates.
+      const cosPhi = Math.cos(phi);
+      const sinPhi = Math.sin(phi);
+      const cosTheta = Math.cos(theta);
+      const sinTheta = Math.sin(theta);
+      const rotateVec = (x: number, y: number, z: number) => {
+        const x2 = x * cosPhi + z * sinPhi;
+        const z2 = -x * sinPhi + z * cosPhi;
+        const y3 = y * cosTheta - z2 * sinTheta;
+        const z3 = y * sinTheta + z2 * cosTheta;
+        return { x: x2, y: y3, z: z3 };
+      };
+      const rotate = (lat: number, lon: number) => {
+        const x = Math.cos(lat) * Math.cos(lon);
+        const y = Math.sin(lat);
+        const z = Math.cos(lat) * Math.sin(lon);
+        return rotateVec(x, y, z);
+      };
+      // Spawn one emission particle at a random near-limb surface
+      // point (front hemisphere, projected radius 0.7..1.0 of R),
+      // converted to world space with the CURRENT rotation so it
+      // stays put once detached while the globe keeps turning.
+      const spawnParticle = () => {
+        for (let tries = 0; tries < 8; tries++) {
+          const lat = Math.asin(Math.random() * 2 - 1);
+          const lon = Math.random() * Math.PI * 2 - Math.PI;
+          const p = rotate(lat, lon);
+          if (p.z > 0 && p.z < 0.5) {
+            const life =
+              PARTICLE_LIFE_MIN + Math.random() * (PARTICLE_LIFE_MAX - PARTICLE_LIFE_MIN);
+            particlesRef.current.push({
+              wx: p.x,
+              wy: p.y,
+              wz: p.z,
+              dist: 1,
+              age: 0,
+              life,
+              size: 2.2 + Math.random() * 0.6,
+              speed: PARTICLE_MAX_DIST / life,
+            });
+            return;
+          }
+        }
+      };
 
       ctx.clearRect(0, 0, size, size);
 
@@ -339,7 +361,7 @@ function ParticleGlobe({ dark = false, showArcs = false }: { dark?: boolean; sho
       // ── Land dots ──
       for (let i = 0; i < landDots.length; i++) {
         const d = landDots[i];
-        const p = rotate(d.lat, d.lon, phi, theta);
+        const p = rotateVec(d.x, d.y, d.z);
         if (p.z <= 0.02) continue;
         // Fade near the limb (edge-on dots), smoothstepped.
         let vis = p.z / 0.22;
@@ -353,7 +375,11 @@ function ParticleGlobe({ dark = false, showArcs = false }: { dark?: boolean; sho
         const rim = (1 - p.z) * (1 - p.z) * Math.max(0, dif - 0.15) * 0.9;
         const alpha = Math.min(1, d.bright * lit * vis + rim);
         if (alpha <= 0.03) continue;
-        const s = 3.0 * d.size * scale;
+        // Fine dots, like the video: the glow sprite's bright core is
+        // roughly half its drawn width, so a base of 2.2 draws ~4.4px
+        // wide and reads as a ~2px bright dot at R = 240 — the video's
+        // dots are ~1-2px at R = 204. (Was 3.0: coarse blobs.)
+        const s = 2.2 * d.size * scale;
         ctx.globalAlpha = alpha;
         ctx.drawImage(sprite, cx + p.x * R - s, cy - p.y * R - s, s * 2, s * 2);
       }
@@ -361,7 +387,7 @@ function ParticleGlobe({ dark = false, showArcs = false }: { dark?: boolean; sho
       // ── South-pole glow ──
       // The video has a bright glowing cluster at the south pole
       // (Antarctica + the pole cap). A soft pulsing glow there.
-      const sp = rotate(-Math.PI / 2, 0, phi, theta);
+      const sp = rotate(-Math.PI / 2, 0);
       if (sp.z > 0) {
         const pulse = 0.75 + 0.25 * Math.sin(elapsed * 1.6);
         const gs = R * 0.34 * pulse;
@@ -374,8 +400,8 @@ function ParticleGlobe({ dark = false, showArcs = false }: { dark?: boolean; sho
       // holds ~350 alive at steady state — the halo the video shows
       // once it has built up, without the globe ever depleting.
       if (particlesRef.current.length < MAX_PARTICLES) {
-        spawnParticle(phi, theta);
-        if (particlesRef.current.length < MAX_PARTICLES) spawnParticle(phi, theta);
+        spawnParticle();
+        if (particlesRef.current.length < MAX_PARTICLES) spawnParticle();
       }
       const parts = particlesRef.current;
       for (let i = parts.length - 1; i >= 0; i--) {
@@ -408,7 +434,7 @@ function ParticleGlobe({ dark = false, showArcs = false }: { dark?: boolean; sho
           // Project the whole path first.
           const proj: { x: number; y: number; z: number }[] = [];
           for (let i = 0; i < path.length; i++) {
-            const q = rotate(path[i].lat, path[i].lon, phi, theta);
+            const q = rotate(path[i].lat, path[i].lon);
             const r = 1 + path[i].lift;
             proj.push({ x: q.x * r, y: q.y * r, z: q.z * r });
           }
