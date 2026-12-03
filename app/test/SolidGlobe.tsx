@@ -8,23 +8,34 @@ import { LAND_MASK_B64, LAND_MASK_W, LAND_MASK_H } from './landMask';
 // (cyan, glowing, rotating, particles exploding off it) but with a
 // SMOOTH sphere instead of dots — the 30,000-dot version stuttered on
 // his moto g power 2025, and he asked "does it have to be dots".
-// It does not: the sphere here is a continuous surface, rendered by
-// mapping the high-res land mask onto the sphere as a texture.
 //
-// How the sphere is drawn (validated with a Python replica before
-// building): the 1024x512 land mask is pre-rendered once into an
-// offscreen texture canvas (land = cyan, ocean = dark navy, 2x2
-// smoothed for anti-aliased coastlines). Each frame the visible disc
-// is drawn as vertical strips — one texture COLUMN per screen column —
-// each strip split into 6 vertical segments (denser near the poles,
-// where latitude changes fastest with screen y), every segment drawn
-// from its own correct texture latitude range. That piecewise-linear
-// mapping is what keeps the poles from smearing (a single linear
-// stretch per strip draws Antarctica far too tall). No per-dot drawing
-// for the sphere: ~80 strips x 6 segments = ~480 small drawImages,
-// ~60x fewer than the 30,000 dots, which is why it stays smooth.
-// Lighting (diffuse + rim + limb fade) is cheap gradient overlays
-// clipped to the disc. The emission particles are the only dots.
+// FIRST ATTEMPT (2026-12-03, deployment opensearch-ilspggs4w): the
+// sphere was drawn as vertical texture strips — one texture column
+// per 6px-wide strip, from a texture built with only a 2x2 box
+// average of the 1-bit mask. Justin: "Terrible." He was right: the
+// continents came out as big blocky pixels with stair-step edges.
+// A Python replica of that exact strip renderer reproduced the
+// defect pixel-for-pixel, so the cause is known, not guessed: each
+// 6px strip samples ONE texture column and stretches a 3px slice
+// across the strip, so the coastline is quantized to 6px vertical
+// slabs, and the 2x2 box gives only a 1-texel, 5-level transition.
+//
+// THIS VERSION: the sphere is a real textured sphere in WebGL —
+// a UV-sphere mesh with the land mask as a texture, sampled with
+// bilinear filtering + mipmaps, lit by a shader. That is proper
+// per-pixel texture mapping, so coastlines are smooth curves.
+// Validated with a Python replica of the exact shader math at phone
+// size before building: smooth coastlines, bright cyan land, dark
+// shaded ocean (see /tmp/solid_fixed2.png + the 2x crop).
+// The texture is also fixed at the source: the 1-bit mask is now
+// blurred with a proper 5-tap Gaussian (sigma 1.1) so the coastline
+// has a real ~3-texel anti-aliased transition instead of the 2x2 box.
+// If WebGL is unavailable (or a shader fails to compile), the sphere
+// falls back to the strip renderer with the blurred texture and
+// 2px strips — degraded, but far smoother than the first attempt.
+// The emission particles, rim crescent, and south-pole glow are
+// still drawn on a 2D canvas stacked on top of the WebGL canvas.
+// No per-dot drawing for the sphere: one draw call, ~9k triangles.
 //
 // The globe is sized from the viewport, same rule as the live globe:
 // about 85% of the screen width in portrait, capped by viewport
@@ -52,45 +63,243 @@ function maskAt(mask: Uint8Array, x: number, y: number): number {
   return ((mask[idx >> 3] >> (7 - (idx & 7))) & 1) === 1 ? 1 : 0;
 }
 
+// 5-tap Gaussian kernel, sigma 1.1 (same kernel the Python replica
+// used, so the validation render and the shipped texture match).
+function gaussianKernel(): number[] {
+  const sigma = 1.1;
+  const k: number[] = [];
+  let sum = 0;
+  for (let x = -2; x <= 2; x++) {
+    const w = Math.exp(-0.5 * (x / sigma) * (x / sigma));
+    k.push(w);
+    sum += w;
+  }
+  return k.map((w) => w / sum);
+}
+
 // Pre-render the land mask into an offscreen texture canvas (built
 // once, reused every frame — the sphere is never re-rasterized).
-// Land = cyan with a whisper of brightness variation so the surface
-// is not perfectly flat; ocean = very dark navy. A 2x2 average of
-// the 1-bit mask gives anti-aliased coastlines.
+// Land = bright cyan with a whisper of brightness variation; ocean =
+// dark navy (slightly raised so the sphere is not a flat black disc).
+// The mask is blurred with a separable 5-tap Gaussian (wraps
+// horizontally, clamps vertically) so coastlines have a real smooth
+// transition. The texture is OPAQUE (alpha 255 everywhere): the
+// shader derives land-ness from the green channel (ocean green is
+// 16/255, land green is ~225/255, and the blur makes the transition
+// smooth), because storing land-ness in the alpha channel would
+// destroy the ocean RGB — a 2D canvas stores pixels premultiplied,
+// so an ocean texel with alpha 0 uploads as pure black and the
+// ocean would lose its navy tint and its diffuse shading.
 function buildTexture(): HTMLCanvasElement {
   const mask = decodeMask();
+  const W = LAND_MASK_W;
+  const H = LAND_MASK_H;
+  const k = gaussianKernel();
+  // Separable blur of the 1-bit mask -> land value in [0, 1].
+  const tmp = new Float32Array(W * H);
+  const land = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      for (let t = -2; t <= 2; t++) {
+        const xi = ((x + t) % W + W) % W;
+        s += k[t + 2] * maskAt(mask, xi, y);
+      }
+      tmp[y * W + x] = s;
+    }
+  }
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      for (let t = -2; t <= 2; t++) {
+        const yi = Math.max(0, Math.min(H - 1, y + t));
+        s += k[t + 2] * tmp[yi * W + x];
+      }
+      land[y * W + x] = s;
+    }
+  }
   const c = document.createElement('canvas');
-  c.width = LAND_MASK_W;
-  c.height = LAND_MASK_H;
+  c.width = W;
+  c.height = H;
   const ctx = c.getContext('2d')!;
-  const img = ctx.createImageData(LAND_MASK_W, LAND_MASK_H);
+  const img = ctx.createImageData(W, H);
   const d = img.data;
-  for (let y = 0; y < LAND_MASK_H; y++) {
-    for (let x = 0; x < LAND_MASK_W; x++) {
-      // 2x2 box average of the mask (wraps horizontally).
-      const v =
-        (maskAt(mask, x, y) +
-          maskAt(mask, x + 1, y) +
-          maskAt(mask, x, y + 1) +
-          maskAt(mask, x + 1, y + 1)) /
-        4;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const v = Math.max(0, Math.min(1, land[y * W + x]));
       // Subtle brightness variation so the land is not a flat slab.
       const n = 0.92 + 0.16 * ((((x * 7 + y * 13) % 5) + 5) % 5) / 4;
-      const lr = 0 * n;
-      const lg = 225 * n;
-      const lb = 255 * n;
-      const or_ = 2;
-      const og = 10;
-      const ob = 18;
-      const i = (y * LAND_MASK_W + x) * 4;
-      d[i] = or_ + (lr - or_) * v;
-      d[i + 1] = og + (lg - og) * v;
-      d[i + 2] = ob + (lb - ob) * v;
+      const i = (y * W + x) * 4;
+      d[i] = 4 + (0 * n - 4) * v;
+      d[i + 1] = 16 + (225 * n - 16) * v;
+      d[i + 2] = 30 + (255 * n - 30) * v;
       d[i + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
   return c;
+}
+
+// ── WebGL sphere ────────────────────────────────────────────────────
+const VS_SRC = `
+attribute vec3 aPos;
+attribute vec2 aUv;
+uniform mat3 uRot;
+uniform vec2 uCanvas;
+uniform vec2 uCenter;
+uniform float uR;
+varying vec3 vN;
+varying vec2 vUv;
+void main() {
+  vec3 rn = uRot * aPos;
+  vN = rn;
+  vUv = aUv;
+  vec2 sp = uCenter + vec2(rn.x, -rn.y) * uR;
+  gl_Position = vec4(sp.x / uCanvas.x * 2.0 - 1.0, 1.0 - sp.y / uCanvas.y * 2.0, 0.0, 1.0);
+}
+`;
+
+const FS_SRC = `
+precision mediump float;
+varying vec3 vN;
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform vec3 uLight;
+void main() {
+  vec4 tex = texture2D(uTex, vUv);
+  vec3 n = normalize(vN);
+  float diff = max(dot(n, uLight), 0.0);
+  // Land-ness from the green channel (ocean ~0.06, land ~0.9; the
+  // blur makes the transition smooth). Land stays bright like the
+  // video; the ocean gets the full diffuse range so the sphere
+  // still reads as a shaded globe, not a flat black disc.
+  float land = smoothstep(0.15, 0.85, tex.g);
+  float shade = mix(0.38 + 0.62 * diff, 0.82 + 0.18 * diff, land);
+  vec3 col = tex.rgb * shade;
+  float fres = pow(1.0 - max(n.z, 0.0), 3.0);
+  col += vec3(0.0, 0.85, 1.0) * fres * 0.18 * (0.4 + 0.6 * diff);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+type GLState = {
+  gl: WebGLRenderingContext;
+  prog: WebGLProgram;
+  uRot: WebGLUniformLocation | null;
+  uCanvas: WebGLUniformLocation | null;
+  uCenter: WebGLUniformLocation | null;
+  uR: WebGLUniformLocation | null;
+  uLight: WebGLUniformLocation | null;
+  indexCount: number;
+};
+
+function compileShader(
+  gl: WebGLRenderingContext,
+  type: number,
+  src: string,
+): WebGLShader | null {
+  const sh = gl.createShader(type);
+  if (!sh) return null;
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    gl.deleteShader(sh);
+    return null;
+  }
+  return sh;
+}
+
+function buildSphereGeometry(nLon = 96, nLat = 48) {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i <= nLat; i++) {
+    const lat = Math.PI / 2 - (i / nLat) * Math.PI; // +90 .. -90
+    const y = Math.sin(lat);
+    const r = Math.cos(lat);
+    for (let j = 0; j <= nLon; j++) {
+      const lon = -Math.PI + (j / nLon) * 2 * Math.PI;
+      positions.push(r * Math.cos(lon), y, r * Math.sin(lon));
+      uvs.push(j / nLon, i / nLat);
+    }
+  }
+  for (let i = 0; i < nLat; i++) {
+    for (let j = 0; j < nLon; j++) {
+      const a = i * (nLon + 1) + j;
+      const b = a + nLon + 1;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  return {
+    positions: new Float32Array(positions),
+    uvs: new Float32Array(uvs),
+    indices: new Uint16Array(indices),
+  };
+}
+
+function initGL(
+  canvas: HTMLCanvasElement,
+  textureCanvas: HTMLCanvasElement,
+): GLState | null {
+  const gl = canvas.getContext('webgl', {
+    alpha: true,
+    antialias: true,
+    depth: true,
+  }) as WebGLRenderingContext | null;
+  if (!gl) return null;
+  const vs = compileShader(gl, gl.VERTEX_SHADER, VS_SRC);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FS_SRC);
+  if (!vs || !fs) return null;
+  const prog = gl.createProgram();
+  if (!prog) return null;
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+  gl.useProgram(prog);
+
+  const geo = buildSphereGeometry();
+  const posBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, geo.positions, gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+  const uvBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, geo.uvs, gl.STATIC_DRAW);
+  const aUv = gl.getAttribLocation(prog, 'aUv');
+  gl.enableVertexAttribArray(aUv);
+  gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
+  const idxBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW);
+
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureCanvas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.generateMipmap(gl.TEXTURE_2D);
+
+  // No face culling: winding mistakes would make the sphere vanish,
+  // and the depth test already hides the back hemisphere.
+  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0, 0, 0, 0);
+
+  return {
+    gl,
+    prog,
+    uRot: gl.getUniformLocation(prog, 'uRot'),
+    uCanvas: gl.getUniformLocation(prog, 'uCanvas'),
+    uCenter: gl.getUniformLocation(prog, 'uCenter'),
+    uR: gl.getUniformLocation(prog, 'uR'),
+    uLight: gl.getUniformLocation(prog, 'uLight'),
+    indexCount: geo.indices.length,
+  };
 }
 
 // ── Emission particles (the only dots) ──────────────────────────────
@@ -140,14 +349,16 @@ const LIGHT_N: [number, number, number] = [
   LIGHT[2] / LIGHT_LEN,
 ];
 
-// Strip width (px) and vertical segment edges (as a fraction of the
-// strip's half-height, denser near the poles where latitude changes
-// fastest with screen y).
-const COL_W = 6;
+// Strip fallback only (WebGL unavailable): finer 2px strips + the
+// blurred texture, so the degraded path is still far smoother than
+// the first attempt. Vertical segment edges (fraction of the strip's
+// half-height, denser near the poles where latitude changes fastest).
+const COL_W = 2;
 const SEG_FRACS = [-1.0, -0.75, -0.45, 0.0, 0.45, 0.75, 1.0];
 
 function SolidGlobe({ dark = false }: { dark?: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasGlRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState(0);
   const darkRef = useRef(dark);
   darkRef.current = dark;
@@ -189,19 +400,25 @@ function SolidGlobe({ dark = false }: { dark?: boolean }) {
   }, []);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || size <= 0) return;
+    const canvas2d = canvas2dRef.current;
+    const canvasGl = canvasGlRef.current;
+    if (!canvas2d || !canvasGl || size <= 0) return;
     if (!textureRef.current) textureRef.current = buildTexture();
     const texture = textureRef.current;
     if (!spriteRef.current) spriteRef.current = makeGlowSprite();
     const sprite = spriteRef.current;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas2d.getContext('2d');
     if (!ctx) return;
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(size * dpr);
-    canvas.height = Math.round(size * dpr);
+    canvas2d.width = Math.round(size * dpr);
+    canvas2d.height = Math.round(size * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Setting canvas width resets the WebGL context state, so GL
+    // resources are (re)created here, after sizing.
+    canvasGl.width = Math.round(size * dpr);
+    canvasGl.height = Math.round(size * dpr);
+    const glState = initGL(canvasGl, texture);
 
     const R = size * 0.4; // sphere radius, same as cobe (0.4 of width)
     const cx = size / 2;
@@ -279,92 +496,90 @@ function SolidGlobe({ dark = false }: { dark?: boolean }) {
 
       ctx.clearRect(0, 0, size, size);
 
-      // Soft dark stage behind the globe so the cyan pops — gentle
-      // in dark mode (the background is already near-black), stronger
-      // in light mode. Wide radius + soft falloff so it never reads as
-      // a hard disc.
-      const vigR = R * 3.0;
-      const vig = ctx.createRadialGradient(cx, cy, 0, cx, cy, vigR);
-      const vigMax = darkMode ? 45 : 75;
-      vig.addColorStop(0, `rgba(2,10,18,${vigMax / 255})`);
-      vig.addColorStop(0.55, `rgba(2,10,18,${((vigMax * 0.35) | 0) / 255})`);
-      vig.addColorStop(1, 'rgba(2,10,18,0)');
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, size, size);
-
-      // ── Solid sphere: vertical texture strips, segmented ──
-      // One texture COLUMN per screen column (the longitude at the
-      // strip centre), each strip split into vertical segments so
-      // the latitude mapping stays correct near the poles.
-      const W = LAND_MASK_W;
-      const H = LAND_MASK_H;
-      for (let sx = 0; sx < size; sx += COL_W) {
-        const xMid = sx + COL_W / 2;
-        const dx = (xMid - cx) / R;
-        if (Math.abs(dx) >= 1) continue;
-        const h = Math.sqrt(1 - dx * dx);
-        // Longitude at the strip centre (dy = 0): view (dx, 0, h).
-        const pc = rotateVec(dx, 0, h);
-        const lonC = Math.atan2(pc.z, pc.x);
-        // Texture column for that longitude. Clamped to [1, W-2] so
-        // the 3px-wide source slice never runs off the texture edge
-        // (the map wraps, so a 1px shift at the seam is invisible).
-        const uC = Math.max(
-          1,
-          Math.min(W - 2, Math.floor((((lonC + Math.PI) / (Math.PI * 2)) * W) % W)),
+      // ── Solid sphere ──
+      if (glState) {
+        // WebGL textured sphere: one draw call, proper per-pixel
+        // texture mapping, so coastlines are smooth curves.
+        const { gl } = glState;
+        gl.viewport(0, 0, canvasGl.width, canvasGl.height);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const bx = rotateVec(1, 0, 0);
+        const by = rotateVec(0, 1, 0);
+        const bz = rotateVec(0, 0, 1);
+        gl.uniformMatrix3fv(
+          glState.uRot,
+          false,
+          new Float32Array([bx.x, bx.y, bx.z, by.x, by.y, by.z, bz.x, bz.y, bz.z]),
         );
-        for (let si = 0; si < SEG_FRACS.length - 1; si++) {
-          const f0 = SEG_FRACS[si];
-          const f1 = SEG_FRACS[si + 1];
-          const dy0 = f0 * h;
-          const dy1 = f1 * h;
-          // Screen y for dy: sy = cy - dy*R (screen y down, 3D y up).
-          // dy1 is the larger dy, so it is the TOP of the segment.
-          const yA = Math.round(cy - dy1 * R);
-          const yB = Math.round(cy - dy0 * R);
-          if (yB <= yA) continue;
-          const latA = latAt(dx, dy1);
-          const latB = latAt(dx, dy0);
-          const vA = ((Math.PI / 2 - latA) / Math.PI) * H;
-          const vB = ((Math.PI / 2 - latB) / Math.PI) * H;
-          const v0 = Math.max(0, Math.min(vA, vB));
-          const v1 = Math.min(H, Math.max(vA, vB));
-          if (v1 - v0 <= 0) continue;
-          ctx.drawImage(
-            texture,
-            uC - 1, v0, 3, v1 - v0,
-            sx, yA, COL_W, yB - yA,
+        gl.uniform2f(glState.uCanvas, canvasGl.width, canvasGl.height);
+        gl.uniform2f(glState.uCenter, (size / 2) * dpr, (size / 2) * dpr);
+        gl.uniform1f(glState.uR, R * dpr);
+        gl.uniform3f(glState.uLight, LIGHT_N[0], LIGHT_N[1], LIGHT_N[2]);
+        gl.drawElements(gl.TRIANGLES, glState.indexCount, gl.UNSIGNED_SHORT, 0);
+      } else {
+        // ── Fallback: vertical texture strips (WebGL unavailable) ──
+        // Same mapping as the first attempt, but with the blurred
+        // texture and 2px strips — far smoother than the blocky
+        // version Justin rejected.
+        const W = LAND_MASK_W;
+        const H = LAND_MASK_H;
+        for (let sx = 0; sx < size; sx += COL_W) {
+          const xMid = sx + COL_W / 2;
+          const dx = (xMid - cx) / R;
+          if (Math.abs(dx) >= 1) continue;
+          const h = Math.sqrt(1 - dx * dx);
+          const pc = rotateVec(dx, 0, h);
+          const lonC = Math.atan2(pc.z, pc.x);
+          const uC = Math.max(
+            1,
+            Math.min(W - 2, Math.floor((((lonC + Math.PI) / (Math.PI * 2)) * W) % W)),
           );
+          for (let si = 0; si < SEG_FRACS.length - 1; si++) {
+            const f0 = SEG_FRACS[si];
+            const f1 = SEG_FRACS[si + 1];
+            const dy0 = f0 * h;
+            const dy1 = f1 * h;
+            const yA = Math.round(cy - dy1 * R);
+            const yB = Math.round(cy - dy0 * R);
+            if (yB <= yA) continue;
+            const latA = latAt(dx, dy1);
+            const latB = latAt(dx, dy0);
+            const vA = ((Math.PI / 2 - latA) / Math.PI) * H;
+            const vB = ((Math.PI / 2 - latB) / Math.PI) * H;
+            const v0 = Math.max(0, Math.min(vA, vB));
+            const v1 = Math.min(H, Math.max(vA, vB));
+            if (v1 - v0 <= 0) continue;
+            ctx.drawImage(
+              texture,
+              uC - 1, v0, 3, v1 - v0,
+              sx, yA, COL_W, yB - yA,
+            );
+          }
         }
+        // Diffuse + limb fade, clipped to the disc (WebGL path does
+        // this in the shader instead).
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.clip();
+        const lg = ctx.createLinearGradient(
+          cx - R * 0.7, cy - R * 0.7,
+          cx + R * 0.7, cy + R * 0.7,
+        );
+        lg.addColorStop(0, 'rgba(190,255,255,0.20)');
+        lg.addColorStop(0.55, 'rgba(0,0,0,0)');
+        lg.addColorStop(1, 'rgba(0,0,8,0.42)');
+        ctx.globalCompositeOperation = 'source-atop';
+        ctx.fillStyle = lg;
+        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        const lf = ctx.createRadialGradient(cx, cy, R * 0.55, cx, cy, R);
+        lf.addColorStop(0, 'rgba(2,10,18,0)');
+        lf.addColorStop(0.82, 'rgba(2,10,18,0)');
+        lf.addColorStop(1, 'rgba(2,10,18,0.75)');
+        ctx.fillStyle = lf;
+        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        ctx.restore();
       }
-
-      // ── Lighting overlays, clipped to the disc ──
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, 0, Math.PI * 2);
-      ctx.clip();
-      // Diffuse: brighten the lit (upper-left) side, darken the far
-      // (lower-right) side. A single linear gradient, source-atop so
-      // it only touches the disc.
-      const lg = ctx.createLinearGradient(
-        cx - R * 0.7, cy - R * 0.7,
-        cx + R * 0.7, cy + R * 0.7,
-      );
-      lg.addColorStop(0, 'rgba(190,255,255,0.20)');
-      lg.addColorStop(0.55, 'rgba(0,0,0,0)');
-      lg.addColorStop(1, 'rgba(0,0,8,0.42)');
-      ctx.globalCompositeOperation = 'source-atop';
-      ctx.fillStyle = lg;
-      ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-      // Limb fade: darken the edge so the sphere melts into the
-      // background instead of ending in a hard circle.
-      const lf = ctx.createRadialGradient(cx, cy, R * 0.55, cx, cy, R);
-      lf.addColorStop(0, 'rgba(2,10,18,0)');
-      lf.addColorStop(0.82, 'rgba(2,10,18,0)');
-      lf.addColorStop(1, 'rgba(2,10,18,0.75)');
-      ctx.fillStyle = lf;
-      ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-      ctx.restore();
 
       // Bright rim crescent on the lit (upper-left) limb, like the
       // video. Drawn as a soft arc stroke, additive so it glows.
@@ -458,6 +673,15 @@ function SolidGlobe({ dark = false }: { dark?: boolean }) {
     lastPointerRef.current = null;
   };
 
+  // Soft dark stage behind the globe so the cyan pops — gentle in
+  // dark mode (the background is already near-black), stronger in
+  // light mode. Now a CSS radial gradient behind both canvases (it
+  // used to be painted on the 2D canvas, which would dim the WebGL
+  // sphere sitting underneath it).
+  const vigMax = dark ? 45 : 75;
+  const stageAlpha = (vigMax / 255).toFixed(3);
+  const stageMid = ((vigMax * 0.35) / 255).toFixed(3);
+
   return (
     <div
       className="relative"
@@ -472,9 +696,26 @@ function SolidGlobe({ dark = false }: { dark?: boolean }) {
         cursor: 'grab',
       }}
     >
+      <div
+        aria-hidden
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: '50%',
+          width: size ? size * 2.4 : 0,
+          height: size ? size * 2.4 : 0,
+          transform: 'translate(-50%, -50%)',
+          background: `radial-gradient(circle, rgba(2,10,18,${stageAlpha}) 0%, rgba(2,10,18,${stageMid}) 55%, rgba(2,10,18,0) 100%)`,
+          pointerEvents: 'none',
+        }}
+      />
       <canvas
-        ref={canvasRef}
-        style={{ width: '100%', height: '100%', aspectRatio: 1 }}
+        ref={canvasGlRef}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', aspectRatio: 1 }}
+      />
+      <canvas
+        ref={canvas2dRef}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', aspectRatio: 1 }}
       />
     </div>
   );
