@@ -150,6 +150,58 @@ const searchCacheKey = (searchQuery: string) =>
 const TIME_SENSITIVE_RE =
 	/\b(today|tonight|now|live|current|latest|breaking|news|score|weather|price|stock|yesterday|tomorrow|this week|this month|right now)\b/i;
 
+// Tavily has no server-side timeout by default — a slow "advanced"
+// search can hang the whole answer (Justin's 2026-12-04 report: a
+// "Meijer" search took 30+ s). Cap each attempt at 15 s and, when
+// "advanced" is too slow, fall back to "basic" (much faster) rather
+// than making the user wait or returning nothing. Every attempt logs
+// its depth and duration with a [timing] prefix so a slow search can
+// be pinpointed in the Vercel logs.
+const TAVILY_TIMEOUT_MS = 15000;
+
+const fetchTavily = async (
+	searchQuery: string,
+	depth: "basic" | "advanced",
+	settings: { tavilyMaxResults: number; tavilyIncludeImages: boolean },
+): Promise<TavilyResponse | null> => {
+	const start = Date.now();
+	try {
+		const response = await fetch("https://api.tavily.com/search", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				api_key: process.env.TAVILY_API_KEY,
+				query: searchQuery,
+				max_results: settings.tavilyMaxResults,
+				search_depth: depth,
+				include_images: settings.tavilyIncludeImages,
+			}),
+			signal: AbortSignal.timeout(TAVILY_TIMEOUT_MS),
+		});
+		if (!response.ok) {
+			console.error(
+				`[timing] Tavily ${depth} failed ${response.status} after ${Date.now() - start}ms for "${searchQuery}"`,
+			);
+			return null;
+		}
+		const data = (await response.json()) as TavilyResponse;
+		console.log(
+			`[timing] Tavily ${depth} ${Date.now() - start}ms for "${searchQuery}"`,
+		);
+		return data;
+	} catch (e) {
+		// AbortError = the 15 s timeout fired; anything else is a
+		// network/parse failure. Either way the caller falls back.
+		const timedOut = e instanceof Error && e.name === "AbortError";
+		console.error(
+			`[timing] Tavily ${depth} ${timedOut ? "timed out" : "failed"} after ${Date.now() - start}ms for "${searchQuery}"`,
+		);
+		return null;
+	}
+};
+
 export const getSearchResultsFromMemory = async (
 	query: string,
 	user: Session | null,
@@ -186,6 +238,7 @@ export const getSearchResultsFromMemory = async (
 			const key = searchCacheKey(searchQuery);
 			const cached = SEARCH_CACHE.get(key);
 			if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL_MS) {
+				console.log(`[timing] search cache hit for "${searchQuery}"`);
 				return cached.results;
 			}
 		}
@@ -193,26 +246,28 @@ export const getSearchResultsFromMemory = async (
 		// Search parameters come from the admin center (/admin); the
 		// defaults below are only the fallback when KV is not connected.
 		const settings = await getSettings();
-		const response = await fetch("https://api.tavily.com/search", {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
-				api_key: process.env.TAVILY_API_KEY,
-				query: searchQuery,
-				max_results: settings.tavilyMaxResults,
-				search_depth: settings.tavilySearchDepth,
-				include_images: settings.tavilyIncludeImages,
-			}),
-		});
+		// "advanced" first (the default — it ranks whole-query matches
+		// higher, the "Justin kernel" fix), but if it is too slow, fall
+		// back to "basic" instead of making the user wait. When the
+		// admin setting is already "basic", just run basic.
+		let data: TavilyResponse | null = null;
+		if (settings.tavilySearchDepth === "advanced") {
+			data = await fetchTavily(searchQuery, "advanced", settings);
+			if (!data) {
+				console.log(
+					`[timing] Tavily advanced too slow for "${searchQuery}", falling back to basic`,
+				);
+				data = await fetchTavily(searchQuery, "basic", settings);
+			}
+		} else {
+			data = await fetchTavily(searchQuery, "basic", settings);
+		}
 
-		if (!response.ok) {
-			console.error("Tavily search failed", response.status);
+		if (!data) {
+			console.error("Tavily search failed");
 			return null;
 		}
 
-		const data = (await response.json()) as TavilyResponse;
 		const results = {
 			...toBingResults(query, data),
 			location: location ?? undefined,
