@@ -40,6 +40,7 @@ export interface WeatherResult {
 		humidity: number;
 		windSpeed: number;
 		windDirection: number;
+		windGusts: number | null;
 		precipitation: number;
 		weatherCode: number;
 		condition: string;
@@ -48,6 +49,9 @@ export interface WeatherResult {
 	};
 	hourly: WeatherHour[];
 	daily: WeatherDay[];
+	/** Today's sunrise/sunset, local ISO (e.g. "2026-12-03T07:42"). */
+	sunrise: string | null;
+	sunset: string | null;
 	fetchedAt: number;
 }
 
@@ -139,6 +143,7 @@ interface OpenMeteoResponse {
 		cloud_cover?: number;
 		wind_speed_10m?: number;
 		wind_direction_10m?: number;
+		wind_gusts_10m?: number;
 	};
 	hourly?: {
 		time?: string[];
@@ -152,6 +157,8 @@ interface OpenMeteoResponse {
 		temperature_2m_max?: (number | null)[];
 		temperature_2m_min?: (number | null)[];
 		precipitation_probability_max?: (number | null)[];
+		sunrise?: string[];
+		sunset?: string[];
 	};
 }
 
@@ -162,10 +169,10 @@ async function fetchOpenMeteo(
 		latitude: String(coords.lat),
 		longitude: String(coords.lon),
 		current:
-			"temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m",
+			"temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
 		hourly: "temperature_2m,precipitation_probability,weather_code",
 		daily:
-			"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+			"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
 		temperature_unit: "fahrenheit",
 		wind_speed_unit: "mph",
 		precipitation_unit: "inch",
@@ -277,6 +284,7 @@ export async function getWeather(
 			humidity: cur.relative_humidity_2m ?? 0,
 			windSpeed: cur.wind_speed_10m ?? 0,
 			windDirection: cur.wind_direction_10m ?? 0,
+			windGusts: cur.wind_gusts_10m ?? null,
 			precipitation: cur.precipitation ?? 0,
 			weatherCode: cur.weather_code,
 			condition: weatherCondition(cur.weather_code),
@@ -285,6 +293,8 @@ export async function getWeather(
 		},
 		hourly,
 		daily,
+		sunrise: data.daily?.sunrise?.[0] ?? null,
+		sunset: data.daily?.sunset?.[0] ?? null,
 		fetchedAt: Date.now(),
 	};
 	await cacheSet(cacheKey, result, WEATHER_TTL_SECONDS);
