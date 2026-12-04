@@ -5,6 +5,7 @@
 // doesn't bust it); failures are never cached and the caller falls back
 // to the normal Tavily + Gemini search.
 import { cacheGet, cacheSet } from "./kv-cache";
+import type { AirQualityResult } from "./air-quality";
 
 export interface WeatherCoords {
 	lat: number;
@@ -52,6 +53,11 @@ export interface WeatherResult {
 	/** Today's sunrise/sunset, local ISO (e.g. "2026-12-03T07:42"). */
 	sunrise: string | null;
 	sunset: string | null;
+	/** Air quality for the same spot, attached by the route (Justin's
+	 * 2026-12-04 "Both" pick) so the weather card can show an AQI
+	 * strip. Null/absent when the air-quality fetch failed — the
+	 * weather card renders without the strip. */
+	airQuality?: AirQualityResult | null;
 	fetchedAt: number;
 }
 
@@ -102,7 +108,9 @@ export function validCoords(
 // Geocode a "City, State, Country" label to coordinates via
 // OpenStreetMap Nominatim — free, no key (same service the reverse
 // route already uses). Cached for 7 days; a label rarely moves.
-async function geocodeLabel(label: string): Promise<WeatherCoords | null> {
+// Exported so the air-quality router (lib/air-quality.ts) can reuse
+// the same location resolution instead of duplicating it.
+export async function geocodeLabel(label: string): Promise<WeatherCoords | null> {
 	const key = `os:geocode:${label.trim().toLowerCase()}`;
 	const cached = await cacheGet<WeatherCoords>(key);
 	if (cached) return cached;
