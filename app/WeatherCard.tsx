@@ -16,6 +16,7 @@
 // sun dot riding it by the current time, dimmed below the horizon
 // at night) fills the blank space.
 import type { WeatherResult } from "@/lib/weather";
+import { aqiCategory } from "@/lib/air-quality";
 
 function compass(deg: number): string {
 	const dirs = [
@@ -847,6 +848,36 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 					</div>
 				</div>
 			</div>
+
+			{/* Air-quality strip (Justin's 2026-12-04 "Both" pick): the
+			    weather card carries a compact AQI line — the current
+			    US AQI + category + PM2.5 — so the air is visible
+			    without opening a separate card. Only renders when the
+			    route attached air-quality data; a failed fetch just
+			    leaves it out. */}
+			{data.airQuality && (
+				<div className="rounded-2xl bg-neutral-100 dark:bg-neutral-600 px-5 py-3.5">
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+						<span className="text-neutral-500 dark:text-neutral-300">
+							Air quality
+						</span>
+						<span
+							className="inline-block h-3 w-3 rounded-full"
+							style={{ background: aqiCategory(data.airQuality.current.usAqi).color }}
+							aria-hidden
+						/>
+						<span className="font-semibold text-base text-neutral-900 dark:text-white">
+							{data.airQuality.current.usAqi} ·{" "}
+							{aqiCategory(data.airQuality.current.usAqi).label}
+						</span>
+						{data.airQuality.current.pm25 !== null && (
+							<span className="text-neutral-600 dark:text-neutral-200">
+								PM2.5 {data.airQuality.current.pm25} µg/m³
+							</span>
+						)}
+					</div>
+				</div>
+			)}
 
 			{/* Next 12 hours — no color bar; just the strip: time, colorful
 			    icon, temp, precip chance. */}
