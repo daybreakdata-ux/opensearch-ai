@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { Supermemory } from "supermemory";
 import { getSettings } from "@/lib/admin";
 import { resolveLocation } from "@/lib/location";
+import { isApiUrl } from "@/lib/api-source";
 
 const supermemory = new Supermemory({
 	apiKey: process.env.SUPERMEMORY_API_KEY,
@@ -57,38 +58,20 @@ const significantQueryWords = (query: string) =>
 		.split(/[^a-z0-9]+/)
 		.filter((w) => w.length > 1 && !QUERY_STOPWORDS.has(w));
 
-// A result URL that IS an API endpoint must never reach the user —
-// not as a citation, not in the sources list, not in the verify card,
-// nowhere (Justin's 2026-12-02 rule: an API source reveals how the
-// app functions). An API host (api.example.com), an /api/ path
-// segment, or a versioned /v1/… path is an endpoint, not a page.
-// This is deliberately strict: a docs page that happens to live under
-// /api/ is dropped too, rather than risk exposing a real endpoint.
-// (A page merely ABOUT APIs, like /blog/how-apis-work, has no
-// standalone "api" path segment and is kept.)
-function isApiUrl(rawUrl: string): boolean {
-	let u: URL;
-	try {
-		u = new URL(rawUrl);
-	} catch {
-		return false;
-	}
-	const host = u.hostname.toLowerCase();
-	const path = u.pathname.toLowerCase();
-	if (host.startsWith("api.")) return true;
-	if (/(^|\/)api(\/|$)/.test(path)) return true;
-	if (/^\/v\d+(\/|$)/.test(path)) return true;
-	return false;
-}
-
 const toBingResults = (query: string, data: TavilyResponse): BingResults => {
 	// Tavily's images are query-level, not per-result; hand them out in
 	// order so source cards can show a picture when one exists.
 	const images = (data.images ?? [])
 		.map((img) => (typeof img === "string" ? img : img?.url))
 		.filter((src): src is string => Boolean(src));
+	// API results are KEPT, not dropped (Justin's 2026-12-04
+	// correction): the model may draw on API data, but the user must
+	// never see which API was used. So each result is tagged with
+	// `isApi` and the client hides tagged results from citations,
+	// the Sources list and the verify card (lib/api-source.ts). The
+	// numbering is unchanged — the model cites [n] by index into
+	// this same list, and the client maps it back before hiding.
 	const results = (data.results ?? [])
-		.filter((result) => !isApiUrl(result.url))
 		.map((result, index) => {
 		let hostname = "";
 		let scheme = "https";
@@ -105,6 +88,11 @@ const toBingResults = (query: string, data: TavilyResponse): BingResults => {
 			description: result.content,
 			is_source_local: false,
 			is_source_both: false,
+			// True when the URL is an API endpoint: the client never
+			// shows this result as a source (Justin's 2026-12-04
+			// correction), but the model still sees it and may use
+			// its data.
+			isApi: isApiUrl(result.url),
 			language: "en",
 			family_friendly: true,
 			type: "search",
