@@ -20,6 +20,8 @@ import { isWeatherQuery } from "@/lib/weather-intent";
 import { getWeather, validCoords } from "@/lib/weather";
 import { parseCurrencyQuery } from "@/lib/currency-intent";
 import { getCurrency } from "@/lib/currency";
+import { isAirQualityQuery } from "@/lib/air-quality-intent";
+import { getAirQuality, getAirQualityByCoords } from "@/lib/air-quality";
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -103,11 +105,21 @@ export const POST = async (request: Request): Promise<Response> => {
 		);
 		if (weather) {
 			await incrStat("searches");
+			// "Both" layout (Justin's 2026-12-04 pick): the weather card
+			// carries a compact AQI strip, so attach the air quality
+			// for the same spot. A failed AQI fetch just leaves the
+			// strip out — the weather card still renders.
+			const aq = await getAirQualityByCoords(
+				{ lat: weather.location.latitude, lon: weather.location.longitude },
+				weather.location.label,
+				body.input,
+			);
+			const weatherWithAq = aq ? { ...weather, airQuality: aq } : weather;
 			const streamData = new StreamData();
 			streamData.append({
 				type: "weather",
 				query: body.input,
-				data: weather,
+				data: weatherWithAq,
 			} as unknown as JSONValue);
 			streamData.close();
 			// A one-line summary rides along as the text part (the
@@ -167,6 +179,47 @@ export const POST = async (request: Request): Promise<Response> => {
 			}
 			// Currency fetch failed — fall through to the normal search.
 		}
+	}
+
+	// Intent router part 3 (Justin's 2026-12-04 request): an
+	// air-quality question goes to the Open-Meteo Air Quality API
+	// (free, no key) and comes back as structured data for the
+	// air-quality card — no Tavily search, no Gemini call, so it's
+	// instant. Same pattern as weather and currency: runs before the
+	// Google key check because air quality doesn't need Gemini at all.
+	// Anything that isn't air quality, and any air-quality fetch that
+	// fails, falls through to the normal search below — never an error
+	// card for an air-quality question. Follow-ups (body.data set)
+	// never re-route: they're about the current topic, not a new
+	// air-quality question.
+	if (!body.data && isAirQualityQuery(body.input)) {
+		const aq = await getAirQuality(
+			body.input,
+			body.location ?? null,
+			validCoords(body.coords),
+		);
+		if (aq) {
+			await incrStat("searches");
+			const streamData = new StreamData();
+			streamData.append({
+				type: "airquality",
+				query: body.input,
+				data: aq,
+			} as unknown as JSONValue);
+			streamData.close();
+			// A one-line summary rides along as the text part (the
+			// air-quality card is what renders; this is a fallback so
+			// the stream still carries an answer).
+			const summary = `Air quality in ${aq.location.label} is US AQI ${aq.current.usAqi}.`;
+			const textStream = new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(summary));
+					controller.close();
+				},
+			}).pipeThrough(createStreamDataTransformer());
+			return new StreamingTextResponse(textStream, {}, streamData);
+		}
+		// Air-quality fetch failed — fall through to the normal search.
 	}
 
 	if (!googleApiKey) {
