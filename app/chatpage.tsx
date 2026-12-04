@@ -33,6 +33,8 @@ import CurrencyCard from "./CurrencyCard";
 import type { CurrencyResult } from "@/lib/currency";
 import AirQualityCard from "./AirQualityCard";
 import type { AirQualityResult } from "@/lib/air-quality";
+import StoreCard from "./StoreCard";
+import type { StoreResult } from "@/lib/store";
 import { isApiResult } from "@/lib/api-source";
 // (The "Orion" header wordmark is plain text again — reverted
 // 2026-12-01 ~22:30 CST to the original font-black styling from
@@ -203,6 +205,11 @@ function ChatPage({ user }: { user: Session | null }) {
   // separate-state pattern. Only one of searchResultsData /
   // weatherData / currencyData / airQualityData is ever set.
   const [airQualityData, setAirQualityData] = useState<AirQualityResult | null>(null);
+  // Store result (Justin's 2026-12-04 request): a store search comes
+  // back as structured data for the store card, not as search results
+  // — same separate-state pattern. Only one of searchResultsData /
+  // weatherData / currencyData / airQualityData / storeData is ever set.
+  const [storeData, setStoreData] = useState<StoreResult | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   // The source whose verify card is open (Justin's 2026-12-02 request):
   // tapping a source chip shows the source plus the exact passage
@@ -342,6 +349,16 @@ function ChatPage({ user }: { user: Session | null }) {
         entry.query === activeSearchQuery.current
       ) {
         setAirQualityData(entry.data as AirQualityResult);
+        setIsSearching(false);
+        return;
+      }
+      if (
+        entry &&
+        entry.type === "store" &&
+        entry.data &&
+        entry.query === activeSearchQuery.current
+      ) {
+        setStoreData(entry.data as StoreResult);
         setIsSearching(false);
         return;
       }
@@ -981,11 +998,13 @@ function ChatPage({ user }: { user: Session | null }) {
     // (submitFollowUp appends directly), so they keep their results.
     // A weather card is cleared the same way — the new result (weather
     // or normal) replaces it. A currency card is cleared the same way
-    // too. An air-quality card is cleared the same way too.
+    // too. An air-quality card is cleared the same way too. A store
+    // card is cleared the same way too.
     setSearchResultsData(null);
     setWeatherData(null);
     setCurrencyData(null);
     setAirQualityData(null);
+    setStoreData(null);
 
     try {
       // One-call pipeline (Justin's 2026-12-02 request): the search now
@@ -1180,7 +1199,7 @@ function ChatPage({ user }: { user: Session | null }) {
       <div className="absolute flex max-h-screen h-full overflow-hidden items-center justify-center w-full -z-10 blur-xl">
         {/* Once the answer loads, the blobs glide to the screen edges and
             stay there as a glow, leaving a clear middle to read against. */}
-        <Blobs dark={isDark} settled={!!(searchResultsData || weatherData || currencyData || airQualityData)} />
+        <Blobs dark={isDark} settled={!!(searchResultsData || weatherData || currencyData || airQualityData || storeData)} />
       </div>
       <main className="min-h-screen flex flex-col items-center p-8 md:pt-16 md:px-16 max-md:min-h-0 max-md:h-full max-md:overflow-hidden max-md:px-4 max-md:pt-1 max-md:pb-0">
         <div className="sticky top-0 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex py-2">
@@ -1456,7 +1475,7 @@ function ChatPage({ user }: { user: Session | null }) {
                   own, under the search box — one per page). Only while the
                   browser offers an install prompt and the app is not
                   installed yet; once installed it goes away. */}
-              {installPrompt && !isInstalled && (searchResultsData || weatherData || currencyData || airQualityData) && (
+              {installPrompt && !isInstalled && (searchResultsData || weatherData || currencyData || airQualityData || storeData) && (
                 <button
                   type="button"
                   onClick={promptInstall}
@@ -1595,7 +1614,7 @@ function ChatPage({ user }: { user: Session | null }) {
         {/* On mobile the results view is an app shell: the answer scrolls
             and the sources stay pinned to the bottom. Desktop keeps the
             normal page scroll with sources below the answer. */}
-        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${(searchResultsData || weatherData || currencyData || airQualityData) ? 'justify-start' : 'justify-center'}`}>
+        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${(searchResultsData || weatherData || currencyData || airQualityData || storeData) ? 'justify-start' : 'justify-center'}`}>
           {searchResultsData ? (
             <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
               <div
@@ -1905,6 +1924,36 @@ function ChatPage({ user }: { user: Session | null }) {
                 className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1"
               >
                 <AirQualityCard data={airQualityData} />
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={goHome}
+                  title="New search"
+                  aria-label="New search"
+                  className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 p-2.5 shadow flex items-center justify-center"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          ) : storeData ? (
+            // Store view (Justin's 2026-12-04 request): a store search
+            // renders the Google-style store card, not the normal
+            // answer + sources. No follow-up composer here (follow-ups
+            // need search results) and no copy/share (there is no
+            // answer text) — just the card and New search. No title or
+            // Orion logo either — the card itself is the first thing
+            // on screen, same as the weather and currency views.
+            <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
+              <div
+                ref={answerScrollRef}
+                className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1"
+              >
+                <StoreCard data={storeData} />
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2 w-full">
                 <button
