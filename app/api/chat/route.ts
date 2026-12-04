@@ -22,6 +22,7 @@ import { parseCurrencyQuery } from "@/lib/currency-intent";
 import { getCurrency } from "@/lib/currency";
 import { isAirQualityQuery } from "@/lib/air-quality-intent";
 import { getAirQuality, getAirQualityByCoords } from "@/lib/air-quality";
+import { extractStore } from "@/lib/store";
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -273,6 +274,45 @@ export const POST = async (request: Request): Promise<Response> => {
 			"The search didn't return any results. Please try again in a moment.",
 			{ status: 502 },
 		);
+	}
+
+	// Store card (Justin's 2026-12-04 request): a store search renders
+	// a Google-style card instead of a full AI answer. The card is
+	// built from the Tavily results we already have (lib/store.ts,
+	// best-effort, no Places API, no billing) — only when the results
+	// yield a real local store (address + phone/hours). Anything else,
+	// and any extraction that finds nothing, falls through to the
+	// normal search + Gemini answer below. Follow-ups (body.data set)
+	// never re-route. Skipping Gemini makes a store search fast, and
+	// the card is the whole answer — no AI paragraph.
+	if (!body.data) {
+		const store = extractStore(
+			body.input,
+			searchResults.web.results,
+			body.location ?? searchResults.location ?? null,
+		);
+		if (store) {
+			await incrStat("searches");
+			const streamData = new StreamData();
+			streamData.append({
+				type: "store",
+				query: body.input,
+				data: store,
+			} as unknown as JSONValue);
+			streamData.close();
+			// A one-line summary rides along as the text part (the
+			// store card is what renders; this is a fallback so the
+			// stream still carries an answer).
+			const summary = `${store.name}${store.address ? `, ${store.address}` : ""}${store.hours ? ` — ${store.hours}` : ""}.`;
+			const textStream = new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(summary));
+					controller.close();
+				},
+			}).pipeThrough(createStreamDataTransformer());
+			return new StreamingTextResponse(textStream, {}, streamData);
+		}
+		// No store found — fall through to the normal search answer.
 	}
 
 	// Sources are numbered [1], [2], ... so the model can cite them and
