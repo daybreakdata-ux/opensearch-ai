@@ -1804,16 +1804,9 @@ function ChatPage({ user }: { user: Session | null }) {
                 ref={answerScrollRef}
                 className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1"
               >
-                <div className="flex gap-4 font-bold text-2xl">
-                  <Image
-                    src={logo}
-                    alt="Orion"
-                    width={23}
-                    height={32}
-                    className="shrink-0 mt-1"
-                  />
-                  <span>{weatherData.query}</span>
-                </div>
+                {/* Weather view: no "Weather" title or Orion logo
+                    (Justin's 2026-12-03 request) — the card itself is
+                    the first thing on screen. */}
                 <WeatherCard data={weatherData} />
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2 w-full">
