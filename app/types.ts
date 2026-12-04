@@ -57,6 +57,10 @@ export interface Result {
   thumbnail?: Thumbnail;
   page_age?: string;
   age?: string;
+  /** True when the URL is an API endpoint: the model may use its data,
+   * but the client never shows it as a source (Justin's 2026-12-04
+   * correction). Set by toBingResults in app/actions.ts. */
+  isApi?: boolean;
 }
 
 export interface Profile {
