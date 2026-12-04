@@ -18,6 +18,8 @@ import {
 import { getSearchResultsFromMemory } from "@/app/actions";
 import { isWeatherQuery } from "@/lib/weather-intent";
 import { getWeather, validCoords } from "@/lib/weather";
+import { parseCurrencyQuery } from "@/lib/currency-intent";
+import { getCurrency } from "@/lib/currency";
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -121,6 +123,50 @@ export const POST = async (request: Request): Promise<Response> => {
 			return new StreamingTextResponse(textStream, {}, streamData);
 		}
 		// Weather fetch failed — fall through to the normal search.
+	}
+
+	// Intent router part 2 (Justin's 2026-12-04 request): a currency
+	// conversion question goes to Frankfurter (free, no key) and comes
+	// back as structured data for the currency card — no Tavily search,
+	// no Gemini call, so it's instant. Same pattern as weather: runs
+	// before the Google key check because currency doesn't need Gemini
+	// at all. Anything that isn't currency, and any currency fetch
+	// that fails, falls through to the normal search below — never an
+	// error card for a currency question. Follow-ups (body.data set)
+	// never re-route: they're about the current topic, not a new
+	// currency question.
+	if (!body.data) {
+		const parsed = parseCurrencyQuery(body.input);
+		if (parsed) {
+			const currency = await getCurrency(
+				body.input,
+				parsed.amount,
+				parsed.from,
+				parsed.to,
+			);
+			if (currency) {
+				await incrStat("searches");
+				const streamData = new StreamData();
+				streamData.append({
+					type: "currency",
+					query: body.input,
+					data: currency,
+				} as unknown as JSONValue);
+				streamData.close();
+				// A one-line summary rides along as the text part (the
+				// currency card is what renders; this is a fallback so
+				// the stream still carries an answer).
+				const summary = `${currency.amount.toLocaleString("en-US")} ${currency.from} = ${currency.converted.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${currency.to} (rate as of ${currency.date}).`;
+				const textStream = new ReadableStream({
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode(summary));
+						controller.close();
+					},
+				}).pipeThrough(createStreamDataTransformer());
+				return new StreamingTextResponse(textStream, {}, streamData);
+			}
+			// Currency fetch failed — fall through to the normal search.
+		}
 	}
 
 	if (!googleApiKey) {
