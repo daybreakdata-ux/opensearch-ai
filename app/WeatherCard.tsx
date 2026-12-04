@@ -1,19 +1,20 @@
-// Dynamic weather card (redesign 2026-12-03, modeled on the
-// Dynamic Weather Card from SmartHomeScene's top-10 list, Justin's
-// pick): the sky follows the time of day — sunrise, bright daylight,
-// sunset, night — and real animations play out the current weather
-// on top of it: rain at an intensity matched to the conditions,
-// drifting snow, rolling fog, lightning during storms, drifting
-// clouds. Below the scene: current conditions, the hourly forecast
-// as a color bar (each hour colored by its condition, per the
-// Hourly Weather Card in the same article), and the 7-day forecast.
-// Colors come from the weather itself, not the Orion palette —
-// Justin's explicit instruction: visual appeal over matching Orion.
-// All animations are CSS transforms/opacity (GPU-friendly) so it
-// stays smooth on a phone. No animation library, no data changes:
-// the card renders from the WeatherResult shape lib/weather.ts
-// already sends (no sunrise/sunset or wind gusts in that shape, so
-// the sky phase is derived from local time + isDay).
+// Dynamic weather card (redesign round 2, 2026-12-03, Justin's
+// screenshot feedback): the circled bars are gone — the hourly color
+// bar read as a meaningless gradient and the 7-day temp-range bars
+// looked arbitrary, so both were removed. The hourly strip and the
+// 7-day rows now stand on their own (icon + temp + precip %), no bar
+// that needs explaining. The whole card sits on a soft grey shell so
+// the content reads in both day and night states, and every weather
+// icon is colorful (yellow sun, grey clouds, blue rain, white snow)
+// instead of the old monochrome cyan outlines. The animated scene
+// from round 1 stays: the sky follows the time of day and real
+// animations play out the current weather. Modeled on the Dynamic
+// Weather Card from SmartHomeScene's top-10 list, but Orion's own
+// version, not a copy. All animations are CSS transforms/opacity
+// (GPU-friendly) so it stays smooth on a phone. No data changes: the
+// card renders from the WeatherResult shape lib/weather.ts already
+// sends (no sunrise/sunset or wind gusts in that shape, so the sky
+// phase is derived from local time + isDay).
 import type { WeatherResult } from "@/lib/weather";
 
 function compass(deg: number): string {
@@ -47,7 +48,14 @@ function prand(i: number, seed: number): number {
 	return x - Math.floor(x);
 }
 
-// Condition icon by WMO code — small inline SVGs, no emoji.
+// ---- Colorful condition icons -----------------------------------
+// Filled inline SVGs with real weather colors — yellow sun, grey
+// clouds, blue rain, white snow, yellow lightning — drawn from the
+// same WMO codes everywhere (current conditions, hourly strip,
+// 7-day rows). No external fetch, works offline.
+
+const CLOUD = "M17.5 19a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 19h10.5z";
+
 function WeatherIcon({
 	code,
 	isDay,
@@ -57,72 +65,186 @@ function WeatherIcon({
 	isDay?: boolean;
 	size?: number;
 }) {
-	const stroke = "currentColor";
-	const common = {
-		width: size,
-		height: size,
-		viewBox: "0 0 24 24",
-		fill: "none",
-		stroke,
-		strokeWidth: 1.8,
-		strokeLinecap: "round" as const,
-		strokeLinejoin: "round" as const,
-		"aria-hidden": true,
-	};
+	// Clear
 	if (code === 0) {
 		return isDay === false ? (
-			<svg {...common}>
-				<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path
+					d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"
+					fill="#fde68a"
+				/>
+				<circle cx="17.5" cy="5.5" r="1.1" fill="#fff7d6" />
+				<circle cx="20" cy="9" r="0.8" fill="#fff7d6" />
 			</svg>
 		) : (
-			<svg {...common}>
-				<circle cx="12" cy="12" r="4" />
-				<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<g stroke="#f59e0b" strokeWidth="2" strokeLinecap="round">
+					<line x1="12" y1="1.5" x2="12" y2="4" />
+					<line x1="12" y1="20" x2="12" y2="22.5" />
+					<line x1="1.5" y1="12" x2="4" y2="12" />
+					<line x1="20" y1="12" x2="22.5" y2="12" />
+					<line x1="4.6" y1="4.6" x2="6.4" y2="6.4" />
+					<line x1="17.6" y1="17.6" x2="19.4" y2="19.4" />
+					<line x1="19.4" y1="4.6" x2="17.6" y2="6.4" />
+					<line x1="6.4" y1="17.6" x2="4.6" y2="19.4" />
+				</g>
+				<circle cx="12" cy="12" r="5" fill="#facc15" />
 			</svg>
 		);
 	}
+	// Partly cloudy — sun peeking out behind a grey cloud.
 	if (code === 1 || code === 2) {
 		return (
-			<svg {...common}>
-				<path d="M12 3a4 4 0 0 0-3.6 2.3A4.5 4.5 0 0 0 7 14h9a3.5 3.5 0 0 0 .6-6.94A4.5 4.5 0 0 0 12 3z" opacity="0.45" />
-				<circle cx="9" cy="9" r="2.5" />
-				<path d="M9 3.5v1M9 13.5v1M3.5 9h1M13.5 9h1" />
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<g stroke="#f59e0b" strokeWidth="1.8" strokeLinecap="round">
+					<line x1="7" y1="1.5" x2="7" y2="3" />
+					<line x1="1.5" y1="7" x2="3" y2="7" />
+					<line x1="2.8" y1="2.8" x2="3.9" y2="3.9" />
+				</g>
+				<circle cx="7" cy="7" r="3.2" fill="#facc15" />
+				<path d={CLOUD} fill="#94a3b8" />
+				<path
+					d="M7 15.5a4 4 0 0 1 .9-7.9"
+					fill="none"
+					stroke="#cbd5e1"
+					strokeWidth="1.4"
+					strokeLinecap="round"
+				/>
 			</svg>
 		);
 	}
-	if (code === 3 || code === 45 || code === 48) {
+	// Overcast — a solid grey cloud.
+	if (code === 3) {
 		return (
-			<svg {...common}>
-				<path d="M17.5 19a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 19h10.5z" />
-				{(code === 45 || code === 48) && (
-					<path d="M8 22h8M10 25h4" opacity="0.7" />
-				)}
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path d={CLOUD} fill="#94a3b8" />
+				<path
+					d="M7 15.5a4 4 0 0 1 .9-7.9"
+					fill="none"
+					stroke="#cbd5e1"
+					strokeWidth="1.4"
+					strokeLinecap="round"
+				/>
+				<path
+					d="M10.5 19h7"
+					stroke="#64748b"
+					strokeWidth="1.4"
+					strokeLinecap="round"
+				/>
 			</svg>
 		);
 	}
+	// Fog — pale cloud with drifting fog lines.
+	if (code === 45 || code === 48) {
+		return (
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path d={CLOUD} fill="#cbd5e1" />
+				<g stroke="#94a3b8" strokeWidth="1.6" strokeLinecap="round">
+					<line x1="7" y1="21" x2="17" y2="21" />
+					<line x1="9" y1="23.5" x2="15" y2="23.5" opacity="0.7" />
+				</g>
+			</svg>
+		);
+	}
+	// Rain / drizzle / showers — blue-grey cloud, blue drops.
 	if ((code >= 51 && code <= 57) || (code >= 61 && code <= 67) || (code >= 80 && code <= 82)) {
+		const drizzle = code >= 51 && code <= 57;
 		return (
-			<svg {...common}>
-				<path d="M17.5 14a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 14h10.5z" />
-				<path d="M8 18l-1 2.5M12 18l-1 2.5M16 18l-1 2.5" />
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path d={CLOUD} fill="#7c8ba1" />
+				<g fill={drizzle ? "#7dd3fc" : "#38bdf8"}>
+					<path d="M8 19.2c-.7.9-1.4 1.7-1.4 2.4a1.4 1.4 0 0 0 2.8 0c0-.7-.7-1.5-1.4-2.4z" />
+					<path d="M12 19.2c-.7.9-1.4 1.7-1.4 2.4a1.4 1.4 0 0 0 2.8 0c0-.7-.7-1.5-1.4-2.4z" />
+					<path d="M16 19.2c-.7.9-1.4 1.7-1.4 2.4a1.4 1.4 0 0 0 2.8 0c0-.7-.7-1.5-1.4-2.4z" />
+				</g>
 			</svg>
 		);
 	}
+	// Snow — grey cloud, white snowflakes.
 	if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
 		return (
-			<svg {...common}>
-				<path d="M17.5 14a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 14h10.5z" />
-				<path d="M8 18v2M12 18v2M16 18v2" />
-				<path d="M7 19l2-1M11 19l2-1M15 19l2-1" opacity="0.7" />
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path d={CLOUD} fill="#94a3b8" />
+				<g stroke="#f0f9ff" strokeWidth="1.5" strokeLinecap="round">
+					<line x1="8" y1="19" x2="8" y2="22.5" />
+					<line x1="6.4" y1="19.9" x2="9.6" y2="21.6" />
+					<line x1="9.6" y1="19.9" x2="6.4" y2="21.6" />
+					<line x1="16" y1="19" x2="16" y2="22.5" />
+					<line x1="14.4" y1="19.9" x2="17.6" y2="21.6" />
+					<line x1="17.6" y1="19.9" x2="14.4" y2="21.6" />
+				</g>
 			</svg>
 		);
 	}
+	// Thunderstorm — dark cloud, yellow bolt.
 	return (
-		<svg {...common}>
-			<path d="M17.5 14a4.5 4.5 0 0 0 .42-8.98 6 6 0 0 0-11.7 1.62A4 4 0 0 0 7 14h10.5z" />
-			<path d="M12 15l-2.5 4h2l-1 3.5L14 18h-2l1-3z" fill="currentColor" stroke="none" />
+		<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+			<path d={CLOUD} fill="#64748b" />
+			<path
+				d="M13.2 14.5l-3.6 4.6h2l-1 3.9 4.2-5.2h-2.1l1-3.3z"
+				fill="#facc15"
+				stroke="#f59e0b"
+				strokeWidth="0.6"
+				strokeLinejoin="round"
+			/>
 		</svg>
 	);
+}
+
+// Small colorful stat icons for the details grid.
+function StatIcon({ kind, size = 20 }: { kind: string; size?: number }) {
+	if (kind === "feels") {
+		return (
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path
+					d="M10 4a2 2 0 0 1 4 0v8.3a4.5 4.5 0 1 1-4 0V4z"
+					fill="#fca5a5"
+					stroke="#ef4444"
+					strokeWidth="1.2"
+				/>
+				<circle cx="12" cy="17" r="2.2" fill="#ef4444" />
+			</svg>
+		);
+	}
+	if (kind === "humidity") {
+		return (
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path
+					d="M12 2.5c3 3.6 6 6.9 6 10.2a6 6 0 1 1-12 0c0-3.3 3-6.6 6-10.2z"
+					fill="#38bdf8"
+				/>
+			</svg>
+		);
+	}
+	if (kind === "wind") {
+		return (
+			<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" strokeWidth="2" strokeLinecap="round" aria-hidden>
+				<path d="M3 8h9.5a2.5 2.5 0 1 0-2.4-3.2" />
+				<path d="M3 12.5h13.5a2.5 2.5 0 1 1-2.4 3.2" />
+				<path d="M3 17h7" />
+			</svg>
+		);
+	}
+	if (kind === "precip") {
+		return (
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path
+					d="M12 3a9 9 0 0 0-9 9h18a9 9 0 0 0-9-9z"
+					fill="#60a5fa"
+				/>
+				<path d="M12 3v3" stroke="#2563eb" strokeWidth="1.6" strokeLinecap="round" />
+				<path d="M5 15.5l-1 2.5M12 15.5l-1 2.5M19 15.5l-1 2.5" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" />
+			</svg>
+		);
+	}
+	if (kind === "cloud") {
+		return (
+			<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+				<path d={CLOUD} fill="#94a3b8" />
+			</svg>
+		);
+	}
+	return null;
 }
 
 // ---- Sky phase + condition kind ---------------------------------
@@ -177,27 +299,6 @@ const SKY: Record<SkyPhase, string> = {
 		"linear-gradient(180deg,#1c2350 0%,#7a2e6d 32%,#d6455f 58%,#ff7e3d 80%,#ffc46b 100%)",
 	night: "linear-gradient(180deg,#04081a 0%,#0a1230 55%,#18264f 100%)",
 };
-
-// Color of one hourly segment in the color bar, by condition.
-function hourColor(code: number): string {
-	const kind = conditionKind(code);
-	switch (kind) {
-		case "clear":
-			return "#fbbf24";
-		case "partly":
-			return "#fcd34d";
-		case "cloudy":
-			return "#64748b";
-		case "fog":
-			return "#94a3b8";
-		case "rain":
-			return "#38bdf8";
-		case "snow":
-			return "#bae6fd";
-		case "storm":
-			return "#a78bfa";
-	}
-}
 
 // ---- Animation CSS (all transform/opacity only) ------------------
 
@@ -462,12 +563,8 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 	const kind = conditionKind(cur.weatherCode);
 	const tier = rainTier(cur.weatherCode);
 
-	const weekMin = Math.min(...data.daily.map((d) => d.tempMin), cur.temperature);
-	const weekMax = Math.max(...data.daily.map((d) => d.tempMax), cur.temperature);
-	const span = Math.max(weekMax - weekMin, 1);
-
 	return (
-		<div className="w-full flex flex-col gap-4">
+		<div className="w-full rounded-[28px] bg-neutral-300 dark:bg-neutral-700 p-2.5 sm:p-3 shadow-lg flex flex-col gap-2.5">
 			<style>{SCENE_CSS}</style>
 
 			{/* Animated scene: sky by time of day, weather on top */}
@@ -513,9 +610,10 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 					</div>
 					<div className="pb-1">
 						<div
-							className="text-lg font-semibold leading-tight"
+							className="flex items-center gap-1.5 text-lg font-semibold leading-tight"
 							style={{ textShadow: "0 1px 6px rgba(0,0,0,0.5)" }}
 						>
+							<WeatherIcon code={cur.weatherCode} isDay={cur.isDay} size={22} />
 							{cur.condition}
 						</div>
 						<div
@@ -528,78 +626,80 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 				</div>
 			</div>
 
-			{/* Current details */}
-			<div className="rounded-2xl border border-neutral-200 dark:border-neutral-700 bg-white/70 dark:bg-neutral-900/70 backdrop-blur p-5">
-				<div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
-					<div>
-						<div className="text-neutral-500 dark:text-neutral-400">Feels like</div>
-						<div className="font-semibold text-base">
-							{Math.round(cur.feelsLike)}°F
+			{/* Current details — grey panel, colorful stat icons */}
+			<div className="rounded-2xl bg-neutral-100 dark:bg-neutral-600 p-5">
+				<div className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm sm:grid-cols-3">
+					<div className="flex items-start gap-2.5">
+						<StatIcon kind="feels" />
+						<div>
+							<div className="text-neutral-500 dark:text-neutral-300">Feels like</div>
+							<div className="font-semibold text-base">
+								{Math.round(cur.feelsLike)}°F
+							</div>
 						</div>
 					</div>
-					<div>
-						<div className="text-neutral-500 dark:text-neutral-400">Humidity</div>
-						<div className="font-semibold text-base">{cur.humidity}%</div>
-					</div>
-					<div>
-						<div className="text-neutral-500 dark:text-neutral-400">Wind</div>
-						<div className="font-semibold text-base">
-							{Math.round(cur.windSpeed)} mph {compass(cur.windDirection)}
+					<div className="flex items-start gap-2.5">
+						<StatIcon kind="humidity" />
+						<div>
+							<div className="text-neutral-500 dark:text-neutral-300">Humidity</div>
+							<div className="font-semibold text-base">{cur.humidity}%</div>
 						</div>
 					</div>
-					<div>
-						<div className="text-neutral-500 dark:text-neutral-400">Precipitation</div>
-						<div className="font-semibold text-base">
-							{cur.precipitation.toFixed(2)} in
+					<div className="flex items-start gap-2.5">
+						<StatIcon kind="wind" />
+						<div>
+							<div className="text-neutral-500 dark:text-neutral-300">Wind</div>
+							<div className="font-semibold text-base">
+								{Math.round(cur.windSpeed)} mph {compass(cur.windDirection)}
+							</div>
 						</div>
 					</div>
-					<div>
-						<div className="text-neutral-500 dark:text-neutral-400">Cloud cover</div>
-						<div className="font-semibold text-base">{cur.cloudCover}%</div>
+					<div className="flex items-start gap-2.5">
+						<StatIcon kind="precip" />
+						<div>
+							<div className="text-neutral-500 dark:text-neutral-300">Precipitation</div>
+							<div className="font-semibold text-base">
+								{cur.precipitation.toFixed(2)} in
+							</div>
+						</div>
 					</div>
-					<div>
-						<div className="text-neutral-500 dark:text-neutral-400">Condition</div>
-						<div className="flex items-center gap-1.5 font-semibold text-base">
-							<span className="text-cyan-600 dark:text-cyan-400">
-								<WeatherIcon code={cur.weatherCode} isDay={cur.isDay} size={18} />
-							</span>
-							{cur.condition}
+					<div className="flex items-start gap-2.5">
+						<StatIcon kind="cloud" />
+						<div>
+							<div className="text-neutral-500 dark:text-neutral-300">Cloud cover</div>
+							<div className="font-semibold text-base">{cur.cloudCover}%</div>
+						</div>
+					</div>
+					<div className="flex items-start gap-2.5">
+						<WeatherIcon code={cur.weatherCode} isDay={cur.isDay} size={20} />
+						<div>
+							<div className="text-neutral-500 dark:text-neutral-300">Condition</div>
+							<div className="font-semibold text-base">{cur.condition}</div>
 						</div>
 					</div>
 				</div>
 			</div>
 
-			{/* Next 12 hours — condition color bar + strip */}
+			{/* Next 12 hours — no color bar; just the strip: time, colorful
+			    icon, temp, precip chance. */}
 			{data.hourly.length > 0 && (
-				<div className="rounded-2xl border border-neutral-200 dark:border-neutral-700 bg-white/70 dark:bg-neutral-900/70 backdrop-blur p-5">
+				<div className="rounded-2xl bg-neutral-100 dark:bg-neutral-600 p-5">
 					<p className="text-sm font-semibold mb-3">Next 12 hours</p>
-					<div className="flex h-2.5 w-full overflow-hidden rounded-full">
+					<div className="flex gap-2 overflow-x-auto pb-1">
 						{data.hourly.map((h) => (
 							<div
 								key={h.time}
-								className="h-full flex-1"
-								style={{ background: hourColor(h.weatherCode) }}
-								title={`${hourLabel(h.time)} — ${h.condition}`}
-							/>
-						))}
-					</div>
-					<div className="mt-3 flex gap-4 overflow-x-auto pb-1">
-						{data.hourly.map((h) => (
-							<div
-								key={h.time}
-								className="flex shrink-0 flex-col items-center gap-1 text-center w-12"
+								className="flex shrink-0 w-14 flex-col items-center gap-1 rounded-xl bg-neutral-200 dark:bg-neutral-500/60 px-1 py-2.5 text-center"
 							>
-								<span className="text-xs text-neutral-500 dark:text-neutral-400">
+								<span className="text-xs text-neutral-500 dark:text-neutral-300">
 									{hourLabel(h.time)}
 								</span>
-								<span className="text-cyan-600 dark:text-cyan-400">
-									<WeatherIcon code={h.weatherCode} isDay={cur.isDay} size={22} />
-								</span>
+								<WeatherIcon code={h.weatherCode} isDay={cur.isDay} size={26} />
 								<span className="text-sm font-semibold">
 									{Math.round(h.temperature)}°
 								</span>
 								{h.precipitationProbability !== null && (
-									<span className="text-[11px] text-sky-600 dark:text-sky-400">
+									<span className="text-[11px] font-medium text-sky-600 dark:text-sky-300">
 										{h.precipitationProbability}%
 									</span>
 								)}
@@ -609,55 +709,45 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 				</div>
 			)}
 
-			{/* 7-day forecast with temperature range bars */}
+			{/* 7-day forecast — no temp-range bars; icon, condition,
+			    precip chance, low / high. */}
 			{data.daily.length > 0 && (
-				<div className="rounded-2xl border border-neutral-200 dark:border-neutral-700 bg-white/70 dark:bg-neutral-900/70 backdrop-blur p-5">
+				<div className="rounded-2xl bg-neutral-100 dark:bg-neutral-600 p-5">
 					<p className="text-sm font-semibold mb-2">7-day forecast</p>
-					{data.daily.map((d, i) => {
-						const left = ((d.tempMin - weekMin) / span) * 100;
-						const width = Math.max(((d.tempMax - d.tempMin) / span) * 100, 4);
-						return (
-							<div
-								key={d.date}
-								className="flex items-center gap-3 py-2 border-t border-neutral-200/70 dark:border-neutral-700/70 first:border-t-0"
-							>
-								<span className="w-14 text-sm font-medium">{dayLabel(d.date, i)}</span>
-								<span className="text-cyan-600 dark:text-cyan-400">
-									<WeatherIcon code={d.weatherCode} size={20} />
+					{data.daily.map((d, i) => (
+						<div
+							key={d.date}
+							className="flex items-center gap-3 py-2.5 border-t border-neutral-300 dark:border-neutral-500 first:border-t-0"
+						>
+							<span className="w-12 text-sm font-medium">{dayLabel(d.date, i)}</span>
+							<WeatherIcon code={d.weatherCode} size={24} />
+							<span className="hidden text-sm text-neutral-600 dark:text-neutral-200 truncate sm:block w-24">
+								{d.condition}
+							</span>
+							{d.precipitationProbabilityMax !== null && (
+								<span className="flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-300 w-12">
+									<svg width="12" height="12" viewBox="0 0 24 24" aria-hidden>
+										<path
+											d="M12 2.5c3 3.6 6 6.9 6 10.2a6 6 0 1 1-12 0c0-3.3 3-6.6 6-10.2z"
+											fill="#38bdf8"
+										/>
+									</svg>
+									{d.precipitationProbabilityMax}%
 								</span>
-								<span className="hidden text-sm text-neutral-600 dark:text-neutral-300 truncate sm:block w-24">
-									{d.condition}
+							)}
+							<span className="text-sm ml-auto w-20 text-right">
+								<span className="text-neutral-400 dark:text-neutral-300">
+									{Math.round(d.tempMin)}°
 								</span>
-								<span className="relative h-1.5 flex-1 rounded-full bg-neutral-200 dark:bg-neutral-700">
-									<span
-										className="absolute top-0 h-full rounded-full"
-										style={{
-											left: `${left}%`,
-											width: `${width}%`,
-											background:
-												"linear-gradient(90deg,#fbbf24,#fb923c,#f43f5e)",
-										}}
-									/>
-								</span>
-								{d.precipitationProbabilityMax !== null && (
-									<span className="text-xs text-sky-600 dark:text-sky-400 w-9 text-right">
-										{d.precipitationProbabilityMax}%
-									</span>
-								)}
-								<span className="text-sm w-20 text-right">
-									<span className="text-neutral-400 dark:text-neutral-500">
-										{Math.round(d.tempMin)}°
-									</span>
-									{" / "}
-									<span className="font-semibold">{Math.round(d.tempMax)}°</span>
-								</span>
-							</div>
-						);
-					})}
+								{" / "}
+								<span className="font-semibold">{Math.round(d.tempMax)}°</span>
+							</span>
+						</div>
+					))}
 				</div>
 			)}
 
-			<p className="text-xs text-neutral-400 dark:text-neutral-500">
+			<p className="text-xs text-neutral-500 dark:text-neutral-300 px-1">
 				Weather data: Open-Meteo
 			</p>
 		</div>
