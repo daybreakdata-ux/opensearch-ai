@@ -253,6 +253,12 @@ export const POST = async (request: Request): Promise<Response> => {
 	// passed, so the answer stays about the same sources.
 	let searchResults: BingResults | null = body.data ?? null;
 	const ranFreshSearch = !searchResults;
+	// Per-step timing (Justin's 2026-12-04 request): a slow search
+	// needs to say WHERE the seconds went — Tavily, Gemini, or both.
+	// Logged with a [timing] prefix so it can be grepped in the
+	// Vercel logs. A follow-up reuses results, so its search time is
+	// ~0 and the answer time is the whole story.
+	const searchStart = Date.now();
 	if (!searchResults) {
 		searchResults = await getSearchResultsFromMemory(
 			body.input,
@@ -260,6 +266,7 @@ export const POST = async (request: Request): Promise<Response> => {
 			body.location ?? null,
 		);
 	}
+	const searchMs = Date.now() - searchStart;
 	if (!searchResults) {
 		void logAdminError("chat", "Tavily search returned nothing");
 		return new Response(
@@ -322,6 +329,7 @@ export const POST = async (request: Request): Promise<Response> => {
 	];
 
 	let answer: { text: string; modelName: string } | null = null;
+	const answerStart = Date.now();
 	try {
 		answer = await answerWithFallback(
 			google,
@@ -335,6 +343,7 @@ export const POST = async (request: Request): Promise<Response> => {
 		console.error("Chat answer failed", e);
 		void logAdminError("chat", e instanceof Error ? e.message : String(e));
 	}
+	const answerMs = Date.now() - answerStart;
 
 	if (!answer) {
 		void logAdminError("chat", "All Gemini models unavailable");
@@ -345,6 +354,12 @@ export const POST = async (request: Request): Promise<Response> => {
 	}
 
 	console.log(`Answering with ${answer.modelName}`);
+	// Per-step timing (Justin's 2026-12-04 request): the split that
+	// explains a slow search — how much was Tavily, how much was
+	// Gemini. Grep the Vercel logs for [timing].
+	console.log(
+		`[timing] "${body.input}" search=${searchMs}ms answer=${answerMs}ms total=${searchMs + answerMs}ms model=${answer.modelName} freshSearch=${ranFreshSearch}`,
+	);
 	await incrStat("answers");
 	await incrStat(`model:${answer.modelName}`);
 
