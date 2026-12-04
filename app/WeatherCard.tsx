@@ -10,6 +10,11 @@
 // Dynamic Weather Card from SmartHomeScene's top-10 list, but
 // Orion's own version, not a copy. All animations are CSS
 // transforms/opacity (GPU-friendly) so it stays smooth on a phone.
+// Round 4 (2026-12-03): a sun-path arc fills the Sun & wind box —
+// that box had only 3 rows next to the 7-day box's 7, so its bottom
+// half was blank grey panel. The arc (sunrise left, sunset right, a
+// sun dot riding it by the current time, dimmed below the horizon
+// at night) fills the blank space.
 import type { WeatherResult } from "@/lib/weather";
 
 function compass(deg: number): string {
@@ -296,6 +301,110 @@ function GustIcon({ size = 22 }: { size?: number }) {
 			<path d="M3 8h9.5a2.5 2.5 0 1 0-2.4-3.2" />
 			<path d="M3 12.5h13.5a2.5 2.5 0 1 1-2.4 3.2" />
 			<path d="M3 17h7" />
+		</svg>
+	);
+}
+
+// Minutes since midnight for a local ISO time ("2026-12-03T07:42").
+function minutesOf(iso: string): number | null {
+	const h = parseInt(iso.slice(11, 13), 10);
+	const m = parseInt(iso.slice(14, 16), 10);
+	if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+	return h * 60 + m;
+}
+
+// Sun-path arc for the Sun & wind box: a half-circle for the sun's
+// path across the sky, sunrise at the left end, sunset at the right.
+// A yellow dot rides the arc at the current time; at night the dot
+// sits below the horizon, dimmed, showing how far through the night
+// it is. Inline SVG, no fetch. Returns null on bad times — the
+// caller skips the arc instead of crashing.
+function SunPathArc({
+	sunrise,
+	sunset,
+	now,
+}: {
+	sunrise: string;
+	sunset: string;
+	now: string;
+}) {
+	const rise = minutesOf(sunrise);
+	const set = minutesOf(sunset);
+	const n = minutesOf(now);
+	if (rise === null || set === null || n === null || set <= rise) return null;
+
+	// viewBox 200x120; horizon y=96, arc center (100,96), radius 78.
+	const CX = 100;
+	const HY = 96;
+	const R = 78;
+	const X0 = CX - R;
+	const X1 = CX + R;
+
+	const dayLength = set - rise;
+	const nightLength = 24 * 60 - dayLength;
+
+	let dotX: number;
+	let dotY: number;
+	let isNight: boolean;
+	if (n >= rise && n <= set) {
+		// Day: fraction of the day elapsed maps along the arc.
+		const f = (n - rise) / dayLength;
+		const theta = Math.PI * (1 - f);
+		dotX = CX + R * Math.cos(theta);
+		dotY = HY - R * Math.sin(theta);
+		isNight = false;
+	} else {
+		// Night: the sun is below the horizon — a dimmed dot dipping
+		// under the baseline, left to right as the night passes.
+		const nightElapsed = n > set ? n - set : n + 24 * 60 - set;
+		const f = Math.min(1, Math.max(0, nightElapsed / nightLength));
+		dotX = X0 + (X1 - X0) * f;
+		dotY = HY + 14 * Math.sin(Math.PI * f);
+		isNight = true;
+	}
+
+	return (
+		<svg
+			viewBox="0 0 200 120"
+			preserveAspectRatio="xMidYMax meet"
+			className="h-full w-full"
+			aria-hidden
+		>
+			{/* horizon line */}
+			<line
+				x1="8"
+				y1={HY}
+				x2="192"
+				y2={HY}
+				stroke="#94a3b8"
+				strokeWidth="2"
+				strokeLinecap="round"
+			/>
+			{/* the sun's path */}
+			<path
+				d={`M ${X0} ${HY} A ${R} ${R} 0 0 1 ${X1} ${HY}`}
+				fill="none"
+				stroke="#f59e0b"
+				strokeWidth="2.5"
+				strokeLinecap="round"
+				opacity={isNight ? 0.4 : 0.9}
+			/>
+			{/* sunrise / sunset end dots */}
+			<circle cx={X0} cy={HY} r="3.5" fill="#fbbf24" />
+			<circle cx={X1} cy={HY} r="3.5" fill="#fb923c" />
+			{/* the sun, riding the arc (or dimmed below the horizon) */}
+			{!isNight && (
+				<circle cx={dotX} cy={dotY} r="13" fill="#fde68a" opacity="0.55" />
+			)}
+			<circle
+				cx={dotX}
+				cy={dotY}
+				r="8"
+				fill="#facc15"
+				stroke="#f59e0b"
+				strokeWidth="1.5"
+				opacity={isNight ? 0.35 : 1}
+			/>
 		</svg>
 	);
 }
@@ -773,7 +882,9 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 			    icon, low / high) so they fit the half width; precip
 			    chance shows on wider screens. The Sun & wind box
 			    holds the true sunrise/sunset times and the current
-			    wind gusts. If none of those exist, the 7-day goes
+			    wind gusts, plus a sun-path arc that fills the empty
+			    space below the rows so the box matches the 7-day
+			    box's height. If none of those exist, the 7-day goes
 			    back to full width. */}
 			{data.daily.length > 0 && (
 				<div className={hasSunWind ? "flex gap-2.5" : ""}>
@@ -814,7 +925,7 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 						))}
 					</div>
 					{hasSunWind && (
-						<div className="flex-1 min-w-0 rounded-2xl bg-neutral-100 dark:bg-neutral-600 p-4">
+						<div className="flex-1 min-w-0 rounded-2xl bg-neutral-100 dark:bg-neutral-600 p-4 flex flex-col">
 							<p className="text-sm font-semibold mb-2">Sun & wind</p>
 							{data.sunrise && (
 								<div className="flex items-center gap-2.5 py-2 border-t border-neutral-300 dark:border-neutral-500 first:border-t-0">
@@ -847,6 +958,27 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 									<span className="text-sm font-semibold ml-auto whitespace-nowrap">
 										{Math.round(cur.windGusts)} mph
 									</span>
+								</div>
+							)}
+							{/* Sun-path arc: fills the empty space below the
+							    rows so this box matches the 7-day box's
+							    height. Sunrise time at the left end, sunset
+							    at the right; the sun dot rides the arc by
+							    the current time. Skipped if sunrise/sunset
+							    are missing. */}
+							{data.sunrise && data.sunset && (
+								<div className="mt-2 flex-1 min-h-[84px] flex flex-col">
+									<div className="flex-1 min-h-0">
+										<SunPathArc
+											sunrise={data.sunrise}
+											sunset={data.sunset}
+											now={cur.time}
+										/>
+									</div>
+									<div className="flex justify-between text-[11px] font-medium text-neutral-500 dark:text-neutral-300">
+										<span>{timeLabel(data.sunrise)}</span>
+										<span>{timeLabel(data.sunset)}</span>
+									</div>
 								</div>
 							)}
 						</div>
