@@ -31,6 +31,9 @@ import WeatherCard from "./WeatherCard";
 import type { WeatherResult } from "@/lib/weather";
 import CurrencyCard from "./CurrencyCard";
 import type { CurrencyResult } from "@/lib/currency";
+import AirQualityCard from "./AirQualityCard";
+import type { AirQualityResult } from "@/lib/air-quality";
+import { isApiResult } from "@/lib/api-source";
 // (The "Orion" header wordmark is plain text again — reverted
 // 2026-12-01 ~22:30 CST to the original font-black styling from
 // production. The Comfortaa / Montserrat Alternates / traced-SVG
@@ -155,6 +158,10 @@ function CitationIcons({
 // rule: when an entire answer shares a single source, show no
 // favicons at all — only cite when the answer draws on multiple
 // sources). Counts distinct valid source numbers in the [n] markers.
+// API sources never count (Justin's 2026-12-04 correction): the model
+// may use API data, but an API is never shown as a source, so a
+// citation that points only at APIs is invisible to the user and must
+// not make the answer look multi-sourced.
 function countDistinctCitedSources(content: string, sources: Result[]): number {
   const seen = new Set<number>();
   CITATION_RE.lastIndex = 0;
@@ -162,7 +169,9 @@ function countDistinctCitedSources(content: string, sources: Result[]): number {
   while ((m = CITATION_RE.exec(content)) !== null) {
     for (const s of m[1].split(",")) {
       const n = parseInt(s.trim(), 10);
-      if (n >= 1 && n <= sources.length) seen.add(n);
+      if (n >= 1 && n <= sources.length && !isApiResult(sources[n - 1])) {
+        seen.add(n);
+      }
     }
   }
   return seen.size;
@@ -188,6 +197,12 @@ function ChatPage({ user }: { user: Session | null }) {
   // pattern as weather. Only one of searchResultsData / weatherData /
   // currencyData is ever set.
   const [currencyData, setCurrencyData] = useState<CurrencyResult | null>(null);
+  // Air-quality result (Justin's 2026-12-04 request, intent router
+  // part 3): an air-quality question comes back as structured data
+  // for the air-quality card, not as search results — same
+  // separate-state pattern. Only one of searchResultsData /
+  // weatherData / currencyData / airQualityData is ever set.
+  const [airQualityData, setAirQualityData] = useState<AirQualityResult | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   // The source whose verify card is open (Justin's 2026-12-02 request):
   // tapping a source chip shows the source plus the exact passage
@@ -282,6 +297,10 @@ function ChatPage({ user }: { user: Session | null }) {
   // A currency question arrives the same way, as {type: "currency",
   // query, data} — the currency card renders instead of the sources
   // view (Justin's 2026-12-04 request, intent router part 2).
+  // An air-quality question arrives the same way, as
+  // {type: "airquality", query, data} — the air-quality card renders
+  // instead of the sources view (Justin's 2026-12-04 request, intent
+  // router part 3).
   useEffect(() => {
     if (!Array.isArray(chatData) || chatData.length === 0) return;
     for (let i = chatData.length - 1; i >= 0; i--) {
@@ -313,6 +332,16 @@ function ChatPage({ user }: { user: Session | null }) {
         entry.query === activeSearchQuery.current
       ) {
         setCurrencyData(entry.data as CurrencyResult);
+        setIsSearching(false);
+        return;
+      }
+      if (
+        entry &&
+        entry.type === "airquality" &&
+        entry.data &&
+        entry.query === activeSearchQuery.current
+      ) {
+        setAirQualityData(entry.data as AirQualityResult);
         setIsSearching(false);
         return;
       }
@@ -351,17 +380,28 @@ function ChatPage({ user }: { user: Session | null }) {
           const srcs = nums
             .map((n) => sources[n - 1])
             .filter((s): s is Result => !!s);
-          if (srcs.length === nums.length && srcs.length > 0) {
+          // API sources are never shown (Justin's 2026-12-04
+          // correction): the model may cite them, but the favicon
+          // would reveal which API the data came from. So drop API
+          // sources from the marker — if every cited source is an
+          // API, the whole marker disappears (the claim stays, the
+          // citation doesn't); if some are real pages, only those
+          // get favicons.
+          const visibleSrcs = srcs.filter((s) => !isApiResult(s));
+          if (srcs.length === nums.length && visibleSrcs.length > 0) {
             if (showCitations) {
               out.push(
                 <CitationIcons
                   key={`${keyBase}-cite-${k++}`}
-                  sources={srcs}
+                  sources={visibleSrcs}
                   onOpen={(src) => setVerifySource(src)}
                 />,
               );
             }
             // Single-source answer: the marker is dropped, not shown.
+          } else if (srcs.length === nums.length && srcs.length > 0) {
+            // Every cited source is an API — the marker is dropped
+            // entirely, so no API is ever revealed as a source.
           } else {
             out.push(m[0]);
           }
@@ -941,10 +981,11 @@ function ChatPage({ user }: { user: Session | null }) {
     // (submitFollowUp appends directly), so they keep their results.
     // A weather card is cleared the same way — the new result (weather
     // or normal) replaces it. A currency card is cleared the same way
-    // too.
+    // too. An air-quality card is cleared the same way too.
     setSearchResultsData(null);
     setWeatherData(null);
     setCurrencyData(null);
+    setAirQualityData(null);
 
     try {
       // One-call pipeline (Justin's 2026-12-02 request): the search now
@@ -1139,7 +1180,7 @@ function ChatPage({ user }: { user: Session | null }) {
       <div className="absolute flex max-h-screen h-full overflow-hidden items-center justify-center w-full -z-10 blur-xl">
         {/* Once the answer loads, the blobs glide to the screen edges and
             stay there as a glow, leaving a clear middle to read against. */}
-        <Blobs dark={isDark} settled={!!(searchResultsData || weatherData || currencyData)} />
+        <Blobs dark={isDark} settled={!!(searchResultsData || weatherData || currencyData || airQualityData)} />
       </div>
       <main className="min-h-screen flex flex-col items-center p-8 md:pt-16 md:px-16 max-md:min-h-0 max-md:h-full max-md:overflow-hidden max-md:px-4 max-md:pt-1 max-md:pb-0">
         <div className="sticky top-0 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex py-2">
@@ -1415,7 +1456,7 @@ function ChatPage({ user }: { user: Session | null }) {
                   own, under the search box — one per page). Only while the
                   browser offers an install prompt and the app is not
                   installed yet; once installed it goes away. */}
-              {installPrompt && !isInstalled && (searchResultsData || weatherData || currencyData) && (
+              {installPrompt && !isInstalled && (searchResultsData || weatherData || currencyData || airQualityData) && (
                 <button
                   type="button"
                   onClick={promptInstall}
@@ -1554,7 +1595,7 @@ function ChatPage({ user }: { user: Session | null }) {
         {/* On mobile the results view is an app shell: the answer scrolls
             and the sources stay pinned to the bottom. Desktop keeps the
             normal page scroll with sources below the answer. */}
-        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${(searchResultsData || weatherData || currencyData) ? 'justify-start' : 'justify-center'}`}>
+        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${(searchResultsData || weatherData || currencyData || airQualityData) ? 'justify-start' : 'justify-center'}`}>
           {searchResultsData ? (
             <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
               <div
@@ -1794,8 +1835,11 @@ function ChatPage({ user }: { user: Session | null }) {
                     <polyline points="6 9 12 15 18 9" />
                   </svg>
                   Sources
+                  {/* The count is the sources the user can actually see:
+                      API results are never listed (Justin's 2026-12-04
+                      correction), so they don't count toward the total. */}
                   {searchResultsData.web?.results?.length
-                    ? ` (${searchResultsData.web.results.length})`
+                    ? ` (${searchResultsData.web.results.filter((r) => !isApiResult(r)).length})`
                     : ""}
                 </button>
                 {/* Smooth uncollapse (Justin's 2026-12-02 request): the
@@ -1830,6 +1874,37 @@ function ChatPage({ user }: { user: Session | null }) {
                 className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1"
               >
                 <CurrencyCard data={currencyData} />
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={goHome}
+                  title="New search"
+                  aria-label="New search"
+                  className="rounded-full bg-white/70 dark:bg-white/10 border border-neutral-300 dark:border-neutral-600 p-2.5 shadow flex items-center justify-center"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          ) : airQualityData ? (
+            // Air-quality view (Justin's 2026-12-04 request, intent
+            // router part 3): an air-quality question renders the
+            // structured card, not the normal answer + sources. No
+            // follow-up composer here (follow-ups need search results)
+            // and no copy/share (there is no answer text) — just the
+            // card and New search. No title or Orion logo either — the
+            // card itself is the first thing on screen, same as the
+            // weather and currency views.
+            <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
+              <div
+                ref={answerScrollRef}
+                className="flex flex-col gap-4 w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto max-md:pr-1"
+              >
+                <AirQualityCard data={airQualityData} />
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2 w-full">
                 <button
