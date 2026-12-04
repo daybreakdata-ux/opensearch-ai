@@ -1,20 +1,15 @@
-// Dynamic weather card (redesign round 2, 2026-12-03, Justin's
-// screenshot feedback): the circled bars are gone — the hourly color
-// bar read as a meaningless gradient and the 7-day temp-range bars
-// looked arbitrary, so both were removed. The hourly strip and the
-// 7-day rows now stand on their own (icon + temp + precip %), no bar
-// that needs explaining. The whole card sits on a soft grey shell so
-// the content reads in both day and night states, and every weather
-// icon is colorful (yellow sun, grey clouds, blue rain, white snow)
-// instead of the old monochrome cyan outlines. The animated scene
-// from round 1 stays: the sky follows the time of day and real
-// animations play out the current weather. Modeled on the Dynamic
-// Weather Card from SmartHomeScene's top-10 list, but Orion's own
-// version, not a copy. All animations are CSS transforms/opacity
-// (GPU-friendly) so it stays smooth on a phone. No data changes: the
-// card renders from the WeatherResult shape lib/weather.ts already
-// sends (no sunrise/sunset or wind gusts in that shape, so the sky
-// phase is derived from local time + isDay).
+// Dynamic weather card (redesign round 3, 2026-12-03, Justin's
+// feedback): the outer shell is back to the dark navy/black it had
+// before round 2 — the lighter grey inner panels stay exactly as
+// they are. The 7-day forecast is half as wide now, with a new box
+// beside it for the true sunrise/sunset times and wind gusts (new
+// Open-Meteo fields in lib/weather.ts — this closes the round-1
+// caveat that those fields were missing). The circled bars from
+// round 2 stay gone, the color icons stay, and the animated scene
+// (sky by time of day + weather animations) stays. Modeled on the
+// Dynamic Weather Card from SmartHomeScene's top-10 list, but
+// Orion's own version, not a copy. All animations are CSS
+// transforms/opacity (GPU-friendly) so it stays smooth on a phone.
 import type { WeatherResult } from "@/lib/weather";
 
 function compass(deg: number): string {
@@ -38,6 +33,16 @@ function dayLabel(isoDate: string, index: number): string {
 	const d = new Date(`${isoDate}T12:00:00`);
 	if (Number.isNaN(d.getTime())) return isoDate;
 	return d.toLocaleDateString("en-US", { weekday: "short" });
+}
+
+// "2026-12-03T07:42" -> "7:42 AM" (Open-Meteo sunrise/sunset are
+// local ISO times for the location).
+function timeLabel(iso: string): string {
+	const h = parseInt(iso.slice(11, 13), 10);
+	const m = iso.slice(14, 16);
+	if (!Number.isFinite(h) || m.length !== 2) return "";
+	const hour12 = h % 12 === 0 ? 12 : h % 12;
+	return `${hour12}:${m} ${h < 12 ? "AM" : "PM"}`;
 }
 
 // Deterministic pseudo-random from an index — no Math.random(), so
@@ -245,6 +250,54 @@ function StatIcon({ kind, size = 20 }: { kind: string; size?: number }) {
 		);
 	}
 	return null;
+}
+
+// Sunrise / sunset icon: a half sun over a horizon line, arrow up
+// for sunrise, down for sunset.
+function SunEventIcon({ kind, size = 22 }: { kind: "rise" | "set"; size?: number }) {
+	const sun = kind === "rise" ? "#fbbf24" : "#fb923c";
+	const ray = kind === "rise" ? "#f59e0b" : "#ea580c";
+	return (
+		<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+			<path d="M4 15a8 8 0 0 1 16 0z" fill={sun} />
+			<g stroke={ray} strokeWidth="1.8" strokeLinecap="round">
+				<line x1="12" y1="2" x2="12" y2="5.5" />
+				<line x1="4.5" y1="5" x2="6.8" y2="7.3" />
+				<line x1="19.5" y1="5" x2="17.2" y2="7.3" />
+			</g>
+			<line x1="2" y1="18" x2="22" y2="18" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" />
+			{kind === "rise" ? (
+				<path
+					d="M12 21v-2.5M10.5 19.8L12 18.3l1.5 1.5"
+					fill="none"
+					stroke={ray}
+					strokeWidth="1.6"
+					strokeLinecap="round"
+					strokeLinejoin="round"
+				/>
+			) : (
+				<path
+					d="M12 18.3V21M10.5 19.8L12 21.3l1.5-1.5"
+					fill="none"
+					stroke={ray}
+					strokeWidth="1.6"
+					strokeLinecap="round"
+					strokeLinejoin="round"
+				/>
+			)}
+		</svg>
+	);
+}
+
+// Wind gust icon: wind lines in sky blue.
+function GustIcon({ size = 22 }: { size?: number }) {
+	return (
+		<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" strokeWidth="2" strokeLinecap="round" aria-hidden>
+			<path d="M3 8h9.5a2.5 2.5 0 1 0-2.4-3.2" />
+			<path d="M3 12.5h13.5a2.5 2.5 0 1 1-2.4 3.2" />
+			<path d="M3 17h7" />
+		</svg>
+	);
 }
 
 // ---- Sky phase + condition kind ---------------------------------
@@ -562,9 +615,15 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 	const phase = skyPhase(cur.time, cur.isDay);
 	const kind = conditionKind(cur.weatherCode);
 	const tier = rainTier(cur.weatherCode);
+	// The sun & wind box renders only if at least one of its values
+	// exists; otherwise the 7-day forecast goes back to full width.
+	const hasSunWind =
+		data.sunrise !== null ||
+		data.sunset !== null ||
+		cur.windGusts !== null;
 
 	return (
-		<div className="w-full rounded-[28px] bg-neutral-300 dark:bg-neutral-700 p-2.5 sm:p-3 shadow-lg flex flex-col gap-2.5">
+		<div className="w-full rounded-[28px] bg-slate-900 dark:bg-neutral-900 p-2.5 sm:p-3 shadow-lg flex flex-col gap-2.5">
 			<style>{SCENE_CSS}</style>
 
 			{/* Animated scene: sky by time of day, weather on top */}
@@ -709,41 +768,89 @@ export default function WeatherCard({ data }: { data: WeatherResult }) {
 				</div>
 			)}
 
-			{/* 7-day forecast — no temp-range bars; icon, condition,
-			    precip chance, low / high. */}
+			{/* Bottom row: 7-day forecast (half width) + a Sun & wind
+			    box beside it. The 7-day rows are compact here (day,
+			    icon, low / high) so they fit the half width; precip
+			    chance shows on wider screens. The Sun & wind box
+			    holds the true sunrise/sunset times and the current
+			    wind gusts. If none of those exist, the 7-day goes
+			    back to full width. */}
 			{data.daily.length > 0 && (
-				<div className="rounded-2xl bg-neutral-100 dark:bg-neutral-600 p-5">
-					<p className="text-sm font-semibold mb-2">7-day forecast</p>
-					{data.daily.map((d, i) => (
-						<div
-							key={d.date}
-							className="flex items-center gap-3 py-2.5 border-t border-neutral-300 dark:border-neutral-500 first:border-t-0"
-						>
-							<span className="w-12 text-sm font-medium">{dayLabel(d.date, i)}</span>
-							<WeatherIcon code={d.weatherCode} size={24} />
-							<span className="hidden text-sm text-neutral-600 dark:text-neutral-200 truncate sm:block w-24">
-								{d.condition}
-							</span>
-							{d.precipitationProbabilityMax !== null && (
-								<span className="flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-300 w-12">
-									<svg width="12" height="12" viewBox="0 0 24 24" aria-hidden>
-										<path
-											d="M12 2.5c3 3.6 6 6.9 6 10.2a6 6 0 1 1-12 0c0-3.3 3-6.6 6-10.2z"
-											fill="#38bdf8"
-										/>
-									</svg>
-									{d.precipitationProbabilityMax}%
+				<div className={hasSunWind ? "flex gap-2.5" : ""}>
+					<div
+						className={`rounded-2xl bg-neutral-100 dark:bg-neutral-600 p-4 ${
+							hasSunWind ? "flex-1 min-w-0" : ""
+						}`}
+					>
+						<p className="text-sm font-semibold mb-2">7-day forecast</p>
+						{data.daily.map((d, i) => (
+							<div
+								key={d.date}
+								className="flex items-center gap-2 py-2 border-t border-neutral-300 dark:border-neutral-500 first:border-t-0"
+							>
+								<span className="w-10 shrink-0 text-xs font-medium">
+									{dayLabel(d.date, i)}
 								</span>
+								<WeatherIcon code={d.weatherCode} size={20} />
+								{d.precipitationProbabilityMax !== null && (
+									<span className="hidden sm:flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-300">
+										<svg width="12" height="12" viewBox="0 0 24 24" aria-hidden>
+											<path
+												d="M12 2.5c3 3.6 6 6.9 6 10.2a6 6 0 1 1-12 0c0-3.3 3-6.6 6-10.2z"
+												fill="#38bdf8"
+											/>
+										</svg>
+										{d.precipitationProbabilityMax}%
+									</span>
+								)}
+								<span className="text-xs ml-auto whitespace-nowrap">
+									<span className="text-neutral-400 dark:text-neutral-300">
+										{Math.round(d.tempMin)}°
+									</span>
+									{" / "}
+									<span className="font-semibold">{Math.round(d.tempMax)}°</span>
+								</span>
+							</div>
+						))}
+					</div>
+					{hasSunWind && (
+						<div className="flex-1 min-w-0 rounded-2xl bg-neutral-100 dark:bg-neutral-600 p-4">
+							<p className="text-sm font-semibold mb-2">Sun & wind</p>
+							{data.sunrise && (
+								<div className="flex items-center gap-2.5 py-2 border-t border-neutral-300 dark:border-neutral-500 first:border-t-0">
+									<SunEventIcon kind="rise" />
+									<span className="text-xs text-neutral-500 dark:text-neutral-300">
+										Sunrise
+									</span>
+									<span className="text-sm font-semibold ml-auto whitespace-nowrap">
+										{timeLabel(data.sunrise)}
+									</span>
+								</div>
 							)}
-							<span className="text-sm ml-auto w-20 text-right">
-								<span className="text-neutral-400 dark:text-neutral-300">
-									{Math.round(d.tempMin)}°
-								</span>
-								{" / "}
-								<span className="font-semibold">{Math.round(d.tempMax)}°</span>
-							</span>
+							{data.sunset && (
+								<div className="flex items-center gap-2.5 py-2 border-t border-neutral-300 dark:border-neutral-500 first:border-t-0">
+									<SunEventIcon kind="set" />
+									<span className="text-xs text-neutral-500 dark:text-neutral-300">
+										Sunset
+									</span>
+									<span className="text-sm font-semibold ml-auto whitespace-nowrap">
+										{timeLabel(data.sunset)}
+									</span>
+								</div>
+							)}
+							{cur.windGusts !== null && (
+								<div className="flex items-center gap-2.5 py-2 border-t border-neutral-300 dark:border-neutral-500 first:border-t-0">
+									<GustIcon />
+									<span className="text-xs text-neutral-500 dark:text-neutral-300">
+										Wind gusts
+									</span>
+									<span className="text-sm font-semibold ml-auto whitespace-nowrap">
+										{Math.round(cur.windGusts)} mph
+									</span>
+								</div>
+							)}
 						</div>
-					))}
+					)}
 				</div>
 			)}
 
