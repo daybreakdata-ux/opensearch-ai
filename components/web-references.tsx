@@ -114,16 +114,6 @@ export default function WebReferences({
 									>
 										<div className="flex flex-col gap-1">
 											<div className="flex gap-2 items-center">
-												{item.meta_url?.favicon ? (
-													<img
-														src={item.meta_url.favicon}
-														alt=""
-														className="w-4 h-4 object-cover rounded"
-														onError={(e) => {
-															e.currentTarget.style.display = "none";
-														}}
-													/>
-												) : null}
 												<h2 className="font-semibold line-clamp-2 text-sm text-neutral-500 dark:text-neutral-100">
 													{item.title}
 												</h2>
@@ -171,16 +161,6 @@ export default function WebReferences({
 									{item.title}
 								</h2>
 								<div className="flex gap-2 items-center  rounded-full w-auto my-1">
-									{item.meta_url?.favicon ? (
-										<img
-											src={item.meta_url.favicon}
-											alt=""
-											className="w-4 h-4 object-cover rounded"
-											onError={(e) => {
-												e.currentTarget.style.display = "none";
-											}}
-										/>
-									) : null}
 									<p>{extractDomain(item.url)}</p>
 								</div>
 								<p
