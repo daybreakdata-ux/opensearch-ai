@@ -997,15 +997,17 @@ function ChatPage({ user }: { user: Session | null }) {
     // search's sources.) Home / back already cleared it; this covers a
     // new search started from the results page via History.
     setMessages([]);
-    // Clear the old results too, so the home view (globe + gooey
-    // loader, arcs on) shows while the new search runs instead of the
-    // stale answer. The results view returns when the new sources land
-    // via the chatData effect. Follow-ups do not go through here
-    // (submitFollowUp appends directly), so they keep their results.
-    // A weather card is cleared the same way — the new result (weather
-    // or normal) replaces it. A currency card is cleared the same way
-    // too. An air-quality card is cleared the same way too. A store
-    // card is cleared the same way too.
+    // Clear the old results too, so the stale answer is gone before
+    // the new search runs. The results screen shows immediately
+    // (Justin's 2026-12-04 request — switch screens the moment the
+    // user presses search, and show the blue gooey loader on the 2nd
+    // screen while it runs), and the new result replaces the loader
+    // when it lands via the chatData effect. Follow-ups do not go
+    // through here (submitFollowUp appends directly), so they keep
+    // their results. A weather card is cleared the same way — the new
+    // result (weather or normal) replaces it. A currency card is
+    // cleared the same way too. An air-quality card is cleared the
+    // same way too. A store card is cleared the same way too.
     setSearchResultsData(null);
     setWeatherData(null);
     setCurrencyData(null);
@@ -1206,7 +1208,7 @@ function ChatPage({ user }: { user: Session | null }) {
       <div className="absolute flex max-h-screen h-full overflow-hidden items-center justify-center w-full -z-10 blur-xl">
         {/* Once the answer loads, the blobs glide to the screen edges and
             stay there as a glow, leaving a clear middle to read against. */}
-        <Blobs dark={isDark} settled={!!(searchResultsData || weatherData || currencyData || airQualityData || storeData)} />
+        <Blobs dark={isDark} settled={!!(searchResultsData || weatherData || currencyData || airQualityData || storeData || isSearching)} />
       </div>
       <main className="min-h-screen flex flex-col items-center p-8 md:pt-16 md:px-16 max-md:min-h-0 max-md:h-full max-md:overflow-hidden max-md:px-4 max-md:pt-1 max-md:pb-0">
         <div className="sticky top-0 z-20 max-w-5xl w-full items-center justify-between text-sm lg:flex py-2">
@@ -1621,7 +1623,7 @@ function ChatPage({ user }: { user: Session | null }) {
         {/* On mobile the results view is an app shell: the answer scrolls
             and the sources stay pinned to the bottom. Desktop keeps the
             normal page scroll with sources below the answer. */}
-        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${(searchResultsData || weatherData || currencyData || airQualityData || storeData) ? 'justify-start' : 'justify-center'}`}>
+        <div className={`h-full flex-grow flex flex-col items-center w-full max-md:flex-1 max-md:min-h-0 ${(searchResultsData || weatherData || currencyData || airQualityData || storeData || isSearching) ? 'justify-start' : 'justify-center'}`}>
           {searchResultsData ? (
             <div className="flex flex-col gap-4 items-start max-w-3xl w-full mt-2 max-md:flex-1 max-md:min-h-0">
               <div
@@ -2008,9 +2010,17 @@ function ChatPage({ user }: { user: Session | null }) {
                 </button>
               </div>
             </div>
+          ) : isSearching ? (
+            // Loading view (Justin's 2026-12-04 request): the search
+            // switches to the results screen immediately, and the blue
+            // gooey loader shows on the 2nd screen while the search
+            // runs — not on the home screen under the search bar.
+            <div className="flex flex-1 flex-col items-center justify-center w-full py-16">
+              <GooeyLoader />
+            </div>
           ) : (
             <div className="flex flex-col gap-4 w-full items-center justify-center -mt-40">
-              <Globe dark={isDark} showArcs={isSearching} />
+              <Globe dark={isDark} />
               {user && user.user ? (
                 <form
                   id="search-form"
@@ -2107,15 +2117,6 @@ function ChatPage({ user }: { user: Session | null }) {
                   />
                   <p className="text-center mt-1">Sign in with Google</p>
                 </button>
-              )}
-              {/* Gooey loading dots (Justin's 2026-12-02 request): the
-                  thinking-steps text + pulsing dots are gone; while a
-                  search runs, the gooey loader sits underneath the
-                  search bar, centered on the screen. */}
-              {isSearching && (
-                <div className="w-full max-w-xl flex justify-center">
-                  <GooeyLoader />
-                </div>
               )}
               {/* Location info is pinned to the very bottom of the home
                   page (Justin's 2026-12-01 request, reaffirmed
