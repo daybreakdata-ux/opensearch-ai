@@ -146,4 +146,80 @@ check(
 	) === null,
 );
 
+// Today's hours (Justin's 2026-12-04 request: current day only, not
+// the full weekly table). The snippet carries the weekly table; the
+// card shows today's row with its open/closed status. Fixed dates so
+// the result is deterministic — 2026-12-04 is a Friday.
+const weeklyResults = [
+	makeResult(
+		"Meijer - Kokomo, IN",
+		"https://www.meijer.com/stores/kokomo",
+		"Meijer 4.3 ★ (3.9K) · Supermarket. Store Hours: Monday – Friday: 6:00 AM – 12:00 AM. Saturday: 6:00 AM – 12:00 AM. Sunday: 6:00 AM – 12:00 AM. 2301 E Markland Ave, Kokomo, IN 46901. (765) 454-7800.",
+	),
+];
+const fridayAfternoon = extractStore(
+	"Meijer",
+	weeklyResults,
+	null,
+	new Date("2026-12-04T15:00:00-05:00"),
+);
+check(
+	"Friday 3 PM shows today's hours as open",
+	fridayAfternoon?.hours === "Open now · Closes 12:00 AM",
+	`got ${fridayAfternoon?.hours}`,
+);
+const fridayEarly = extractStore(
+	"Meijer",
+	weeklyResults,
+	null,
+	new Date("2026-12-04T02:00:00-05:00"),
+);
+check(
+	"Friday 2 AM shows closed with today's open time",
+	fridayEarly?.hours === "Closed · Opens 6:00 AM",
+	`got ${fridayEarly?.hours}`,
+);
+const saturdayMorning = extractStore(
+	"Meijer",
+	weeklyResults,
+	null,
+	new Date("2026-12-05T10:00:00-05:00"),
+);
+check(
+	"Saturday 10 AM picks Saturday's hours",
+	saturdayMorning?.hours === "Open now · Closes 12:00 AM",
+	`got ${saturdayMorning?.hours}`,
+);
+// A store whose Saturday hours differ from its weekday hours — the
+// right day's row must be picked, not the weekday one.
+const bankResults = [
+	makeResult(
+		"First Bank - Kokomo, IN",
+		"https://firstbank.example.com/kokomo",
+		"First Bank · Bank. Hours: Monday – Friday: 9:00 AM – 5:00 PM. Saturday: 10:00 AM – 2:00 PM. 100 Main St, Kokomo, IN 46901. (765) 555-0300.",
+	),
+];
+const bankSaturday = extractStore(
+	"First Bank",
+	bankResults,
+	null,
+	new Date("2026-12-05T11:00:00-05:00"),
+);
+check(
+	"Saturday picks Saturday's shorter hours",
+	bankSaturday?.hours === "Open now · Closes 2:00 PM",
+	`got ${bankSaturday?.hours}`,
+);
+const bankSaturdayLate = extractStore(
+	"First Bank",
+	bankResults,
+	null,
+	new Date("2026-12-05T15:00:00-05:00"),
+);
+check(
+	"Saturday 3 PM is closed (bank shut at 2 PM)",
+	bankSaturdayLate?.hours === "Closed · Opens 10:00 AM",
+	`got ${bankSaturdayLate?.hours}`,
+);
+
 console.log("store.test.ts: all checks passed");
