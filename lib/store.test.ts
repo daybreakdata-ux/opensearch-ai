@@ -161,6 +161,7 @@ const fridayAfternoon = extractStore(
 	"Meijer",
 	weeklyResults,
 	null,
+	"America/Indiana/Indianapolis",
 	new Date("2026-12-04T15:00:00-05:00"),
 );
 check(
@@ -172,6 +173,7 @@ const fridayEarly = extractStore(
 	"Meijer",
 	weeklyResults,
 	null,
+	"America/Indiana/Indianapolis",
 	new Date("2026-12-04T02:00:00-05:00"),
 );
 check(
@@ -183,6 +185,7 @@ const saturdayMorning = extractStore(
 	"Meijer",
 	weeklyResults,
 	null,
+	"America/Indiana/Indianapolis",
 	new Date("2026-12-05T10:00:00-05:00"),
 );
 check(
@@ -203,6 +206,7 @@ const bankSaturday = extractStore(
 	"First Bank",
 	bankResults,
 	null,
+	"America/Indiana/Indianapolis",
 	new Date("2026-12-05T11:00:00-05:00"),
 );
 check(
@@ -214,12 +218,42 @@ const bankSaturdayLate = extractStore(
 	"First Bank",
 	bankResults,
 	null,
+	"America/Indiana/Indianapolis",
 	new Date("2026-12-05T15:00:00-05:00"),
 );
 check(
 	"Saturday 3 PM is closed (bank shut at 2 PM)",
 	bankSaturdayLate?.hours === "Closed · Opens 10:00 AM",
 	`got ${bankSaturdayLate?.hours}`,
+);
+// The timezone follows the user (Justin's 2026-12-04 request). Friday
+// 10 PM in Los Angeles is Saturday 1 AM in Indiana — with the user's
+// zone set to Los Angeles, "today" is Friday and the store is open;
+// with Indiana time it would read Saturday 1 AM and say closed.
+const laFridayNight = extractStore(
+	"Meijer",
+	weeklyResults,
+	null,
+	"America/Los_Angeles",
+	new Date("2026-12-04T22:00:00-08:00"),
+);
+check(
+	"Los Angeles Friday 10 PM uses LA time, not Indiana time",
+	laFridayNight?.hours === "Open now · Closes 12:00 AM",
+	`got ${laFridayNight?.hours}`,
+);
+// A bad timezone never crashes the card — it falls back to Indiana.
+const badTz = extractStore(
+	"Meijer",
+	weeklyResults,
+	null,
+	"Not/AZone",
+	new Date("2026-12-04T15:00:00-05:00"),
+);
+check(
+	"an unknown timezone falls back to Indiana time",
+	badTz?.hours === "Open now · Closes 12:00 AM",
+	`got ${badTz?.hours}`,
 );
 
 console.log("store.test.ts: all checks passed");
