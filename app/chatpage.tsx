@@ -82,73 +82,51 @@ function ThinkingSteps({ stage = 0 }: { stage?: number }) {
   );
 }
 
-// A citation rendered as a favicon (Justin's 2026-12-02 request): the
-// pills with the domain text were too cluttered, so the citation is
-// just the source's icon, inline in the sentence. The number itself
-// never shows. Tapping it opens the verify card for that source. When
-// a claim has more than one source, the icons stack with a very small
-// offset so the group takes barely more room than a single icon.
-function CitationIcon({
+// A citation rendered as a plain number (Justin's 2026-12-05 request —
+// "remove favicons"): the [n] marker is just the number, inline in
+// the sentence. Tapping it opens the verify card for that source.
+// (It used to be the source's favicon — an 18px icon, stacked with a
+// small offset for multi-source claims. The favicon is gone; the
+// number and the tap-to-verify stay.)
+function CitationNumber({
+  num,
   source,
-  offset,
   onOpen,
 }: {
+  num: number;
   source: Result;
-  offset: number;
   onOpen: () => void;
 }) {
-  const [faviconBroken, setFaviconBroken] = useState(false);
-  let host = "";
-  try {
-    host = new URL(source.url).hostname.replace(/^www\./, "");
-  } catch {
-    host = source.profile?.name ?? "";
-  }
   return (
     <button
       type="button"
       onClick={onOpen}
       title={source.title}
-      aria-label={`Source: ${source.title}`}
-      className="relative shrink-0 w-[18px] h-[18px] rounded-full bg-white dark:bg-neutral-900 ring-1 ring-black/10 dark:ring-white/20 overflow-hidden flex items-center justify-center align-middle"
-      style={{
-        marginLeft: offset === 0 ? 0 : -13,
-        transform: `translateY(${offset * 1.5}px)`,
-        zIndex: offset,
-      }}
+      aria-label={`Source ${num}: ${source.title}`}
+      className="align-middle text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 leading-none mx-px"
     >
-      {source.meta_url?.favicon && !faviconBroken ? (
-        <img
-          src={source.meta_url.favicon}
-          alt=""
-          className="w-full h-full object-cover"
-          onError={() => setFaviconBroken(true)}
-        />
-      ) : (
-        <span className="text-[10px] font-bold text-cyan-600 dark:text-cyan-400 leading-none">
-          {host.charAt(0).toUpperCase() || "?"}
-        </span>
-      )}
+      [{num}]
     </button>
   );
 }
 
-// One citation group: the icons for every source backing a single
-// claim, stacked with a tiny offset.
-function CitationIcons({
-  sources,
+// One citation group: a number for every source backing a single
+// claim. Each number is its own button, opening that source's verify
+// card.
+function CitationNumbers({
+  pairs,
   onOpen,
 }: {
-  sources: Result[];
+  pairs: { n: number; src: Result }[];
   onOpen: (source: Result) => void;
 }) {
   return (
     <span className="inline-flex items-center align-middle whitespace-nowrap mx-0.5">
-      {sources.map((src, i) => (
-        <CitationIcon
+      {pairs.map(({ n, src }) => (
+        <CitationNumber
           key={src.url}
+          num={n}
           source={src}
-          offset={i}
           onOpen={() => onOpen(src)}
         />
       ))}
@@ -158,8 +136,10 @@ function CitationIcons({
 
 // How many DIFFERENT sources an answer cites (Justin's 2026-12-02
 // rule: when an entire answer shares a single source, show no
-// favicons at all — only cite when the answer draws on multiple
+// citations at all — only cite when the answer draws on multiple
 // sources). Counts distinct valid source numbers in the [n] markers.
+// (The markers used to be favicons; they're plain numbers now —
+// Justin 2026-12-05 — but the rule itself is unchanged.)
 // API sources never count (Justin's 2026-12-04 correction): the model
 // may use API data, but an API is never shown as a source, so a
 // citation that points only at APIs is invisible to the user and must
@@ -377,16 +357,18 @@ function ChatPage({ user }: { user: Session | null }) {
     if (chatError) setIsSearching(false);
   }, [chatError]);
 
-  // Citation favicons in the answer (Justin's 2026-12-02 request): the
-  // model cites claims as [1] / [1, 2] and the Markdown renderer turns
-  // each marker into a favicon (or a stacked group for [1, 2]). The
-  // walker recurses into nested elements (bold, links) but never
-  // touches code — an array index like arr[1] inside a code block
-  // stays code. A marker whose number isn't a source is left as plain
-  // text. Two variants, memoized so the component identity is stable
-  // across renders: "show" renders the favicons, "hide" drops the
-  // markers entirely — used when the whole answer shares a single
-  // source, where per-line citations are just noise.
+  // Citation numbers in the answer (Justin's 2026-12-02 request, as
+  // plain numbers since 2026-12-05 — "remove favicons", so the marker
+  // is just [n], not the source's icon): the model cites claims as
+  // [1] / [1, 2] and the Markdown renderer turns each marker into a
+  // number (one per source for [1, 2]). The walker recurses into
+  // nested elements (bold, links) but never touches code — an array
+  // index like arr[1] inside a code block stays code. A marker whose
+  // number isn't a source is left as plain text. Two variants,
+  // memoized so the component identity is stable across renders:
+  // "show" renders the numbers, "hide" drops the markers entirely —
+  // used when the whole answer shares a single source, where per-line
+  // citations are just noise.
   const getMarkdownComponents = React.useMemo(() => {
     const sources = searchResultsData?.web.results ?? [];
     const make = (showCitations: boolean) => {
@@ -399,29 +381,29 @@ function ChatPage({ user }: { user: Session | null }) {
         while ((m = CITATION_RE.exec(text)) !== null) {
           if (m.index > last) out.push(text.slice(last, m.index));
           const nums = m[1].split(",").map((s) => parseInt(s.trim(), 10));
-          const srcs = nums
-            .map((n) => sources[n - 1])
-            .filter((s): s is Result => !!s);
+          const pairs = nums
+            .map((n) => ({ n, src: sources[n - 1] }))
+            .filter((p): p is { n: number; src: Result } => !!p.src);
           // API sources are never shown (Justin's 2026-12-04
-          // correction): the model may cite them, but the favicon
-          // would reveal which API the data came from. So drop API
-          // sources from the marker — if every cited source is an
-          // API, the whole marker disappears (the claim stays, the
-          // citation doesn't); if some are real pages, only those
-          // get favicons.
-          const visibleSrcs = srcs.filter((s) => !isApiResult(s));
-          if (srcs.length === nums.length && visibleSrcs.length > 0) {
+          // correction): the model may cite them, but a number for
+          // one would reveal which API the data came from. So drop
+          // API sources from the marker — if every cited source is
+          // an API, the whole marker disappears (the claim stays,
+          // the citation doesn't); if some are real pages, only
+          // those get numbers.
+          const visiblePairs = pairs.filter((p) => !isApiResult(p.src));
+          if (pairs.length === nums.length && visiblePairs.length > 0) {
             if (showCitations) {
               out.push(
-                <CitationIcons
+                <CitationNumbers
                   key={`${keyBase}-cite-${k++}`}
-                  sources={visibleSrcs}
+                  pairs={visiblePairs}
                   onOpen={(src) => setVerifySource(src)}
                 />,
               );
             }
             // Single-source answer: the marker is dropped, not shown.
-          } else if (srcs.length === nums.length && srcs.length > 0) {
+          } else if (pairs.length === nums.length && pairs.length > 0) {
             // Every cited source is an API — the marker is dropped
             // entirely, so no API is ever revealed as a source.
           } else {
@@ -1423,16 +1405,6 @@ function ChatPage({ user }: { user: Session | null }) {
                     {verifySource && (
                       <div className="flex flex-col gap-3">
                         <div className="flex gap-2 items-start">
-                          {verifySource.meta_url?.favicon ? (
-                            <img
-                              src={verifySource.meta_url.favicon}
-                              alt=""
-                              className="w-5 h-5 object-cover rounded mt-0.5"
-                              onError={(e) => {
-                                e.currentTarget.style.display = "none";
-                              }}
-                            />
-                          ) : null}
                           <div className="flex flex-col gap-0.5 min-w-0">
                             <a
                               href={verifySource.url}
