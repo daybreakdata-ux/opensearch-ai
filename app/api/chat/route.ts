@@ -79,6 +79,10 @@ export const POST = async (request: Request): Promise<Response> => {
 		// the client sends them so the weather router doesn't have to
 		// geocode the label). Validated server-side before use.
 		coords?: { lat: number; lon: number };
+		// The device's IANA timezone (from the browser — it follows the
+		// user's location). The store card reads "today" and "open now"
+		// in this zone instead of a hardcoded one.
+		timezone?: string;
 		messages?: { role: string; content: string }[];
 	};
 
@@ -290,6 +294,7 @@ export const POST = async (request: Request): Promise<Response> => {
 			body.input,
 			searchResults.web.results,
 			body.location ?? searchResults.location ?? null,
+			body.timezone ?? null,
 		);
 		if (store) {
 			await incrStat("searches");
