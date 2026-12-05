@@ -186,6 +186,11 @@ const CITATION_RE = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
 function ChatPage({ user }: { user: Session | null }) {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
+  // The device's IANA timezone (from the browser — it follows the
+  // user's location). Sent with every search so the store card reads
+  // "today" and "open now" in the user's zone, not a hardcoded one
+  // (Justin's 2026-12-04 request).
+  const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [searchResultsData, setSearchResultsData] =
     useState<BingResults | null>(null);
   // Weather result (Justin's 2026-12-03 request, intent router part 1):
@@ -928,6 +933,7 @@ function ChatPage({ user }: { user: Session | null }) {
           location:
             searchResultsData.location ?? effectiveLocation ?? undefined,
           coords: locationCoords ?? undefined,
+          timezone: deviceTimezone,
         },
       },
     );
@@ -1047,11 +1053,12 @@ function ChatPage({ user }: { user: Session | null }) {
             input: query,
             location: effectiveLocation ?? undefined,
             coords: locationCoords ?? undefined,
+            timezone: deviceTimezone,
           }
         })
       }
 
-      handleSubmit(e, { body: { input: query, location: effectiveLocation ?? undefined, coords: locationCoords ?? undefined } });
+      handleSubmit(e, { body: { input: query, location: effectiveLocation ?? undefined, coords: locationCoords ?? undefined, timezone: deviceTimezone } });
     } catch (error) {
       console.error('Search error:', error);
       setIsSearching(false);
