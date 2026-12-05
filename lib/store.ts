@@ -108,7 +108,23 @@ const DAY_NUM: Record<string, number> = {
 	sat: 6,
 };
 
-const STORE_TZ = "America/Indiana/Indianapolis";
+// The timezone "today" and "open now" are read in. The client sends
+// its IANA timezone (from the browser, which follows the user's
+// location — Justin, 2026-12-04: "read in whatever time zone the user
+// is in based on location"). A missing or bad value falls back to
+// Justin's home timezone instead of throwing (Intl throws on an
+// unknown zone).
+const DEFAULT_TZ = "America/Indiana/Indianapolis";
+
+function resolveTimezone(tz?: string | null): string {
+	if (!tz) return DEFAULT_TZ;
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: tz });
+		return tz;
+	} catch {
+		return DEFAULT_TZ;
+	}
+}
 
 function timeToMinutes(t: string): number | null {
 	const m = /(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm)/.exec(t);
@@ -180,14 +196,20 @@ function formatTodayHours(open: string, close: string, nowMin: number): string {
 	return `Closed · Opens ${open}`;
 }
 
-// Today's hours from a weekly table, in the store's timezone. The
-// `now` parameter is only for tests (a fixed date makes the result
-// deterministic); callers pass nothing and it uses the current time.
-export function extractTodayHours(haystack: string, now: Date = new Date()): string | undefined {
+// Today's hours from a weekly table, in the user's timezone (passed
+// in; defaults to Justin's home timezone). The `now` parameter is
+// only for tests (a fixed date makes the result deterministic);
+// callers pass nothing and it uses the current time.
+export function extractTodayHours(
+	haystack: string,
+	timezone?: string | null,
+	now: Date = new Date(),
+): string | undefined {
 	const weekly = parseWeeklyHours(haystack);
 	if (weekly.size === 0) return undefined;
+	const tz = resolveTimezone(timezone);
 	const weekdayName = new Intl.DateTimeFormat("en-US", {
-		timeZone: STORE_TZ,
+		timeZone: tz,
 		weekday: "long",
 	}).format(now);
 	const today = DAY_NUM[weekdayName.toLowerCase()];
@@ -195,7 +217,7 @@ export function extractTodayHours(haystack: string, now: Date = new Date()): str
 	const entry = weekly.get(today);
 	if (!entry) return undefined;
 	const parts = new Intl.DateTimeFormat("en-US", {
-		timeZone: STORE_TZ,
+		timeZone: tz,
 		hourCycle: "h23",
 		hour: "numeric",
 		minute: "numeric",
@@ -274,6 +296,7 @@ export function extractStore(
 	query: string,
 	results: Result[],
 	locationLabel?: string | null,
+	timezone?: string | null,
 	now: Date = new Date(),
 ): StoreResult | null {
 	const trimmed = (query ?? "").trim();
@@ -311,10 +334,10 @@ export function extractStore(
 	const phone = phoneMatch ? formatPhone(phoneMatch[0]) : undefined;
 	// Hours for the current day only (Justin's 2026-12-04 request —
 	// not the full weekly table). The weekly table is parsed and
-	// today's row is shown with its open/closed status; when the
-	// snippets carry no weekly table, the one-line status
-	// ("Open · Closes 12 AM") is used instead.
-	const hours = extractTodayHours(haystack, now) ?? extractHours(haystack);
+	// today's row is shown with its open/closed status, in the user's
+	// timezone; when the snippets carry no weekly table, the one-line
+	// status ("Open · Closes 12 AM") is used instead.
+	const hours = extractTodayHours(haystack, timezone, now) ?? extractHours(haystack);
 	const { rating, reviewCount } = extractRating(haystack);
 
 	// The bar: an address AND (a phone number OR hours). Without an
