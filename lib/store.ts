@@ -77,6 +77,134 @@ const HOURS_PATTERNS: RegExp[] = [
 	/Hours?:\s*([^.;\n]{3,80})/i,
 ];
 
+// Today's hours (Justin's 2026-12-04 request: "Just show the hours
+// for the current day", not the full weekly table). The snippets
+// carry the weekly table ("Monday – Friday: 6:00 AM – 12:00 AM.
+// Saturday: 6:00 AM – 12:00 AM. Sunday: ..."), so parse it and pick
+// today's row, then show the status + today's closing time
+// ("Open now · Closes 12 AM") — the Google-style line. The day and
+// time are read in the store's timezone (America/Indiana/Indianapolis
+// — Justin's stores are local), not the server's UTC clock, so "today"
+// and "open now" are right in the evening.
+
+// Day names → JS getDay() number (Sunday=0 ... Saturday=6).
+const DAY_NUM: Record<string, number> = {
+	sunday: 0,
+	sun: 0,
+	monday: 1,
+	mon: 1,
+	tuesday: 2,
+	tue: 2,
+	tues: 2,
+	wednesday: 3,
+	wed: 3,
+	thursday: 4,
+	thu: 4,
+	thur: 4,
+	thurs: 4,
+	friday: 5,
+	fri: 5,
+	saturday: 6,
+	sat: 6,
+};
+
+const STORE_TZ = "America/Indiana/Indianapolis";
+
+function timeToMinutes(t: string): number | null {
+	const m = /(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm)/.exec(t);
+	if (!m) return null;
+	let h = parseInt(m[1], 10);
+	const min = m[2] ? parseInt(m[2], 10) : 0;
+	const ap = m[3].toUpperCase();
+	if (ap === "AM") {
+		if (h === 12) h = 0;
+	} else if (h !== 12) {
+		h += 12;
+	}
+	return h * 60 + min;
+}
+
+// Parse a weekly hours table into day number → {open, close}.
+// Handles "Monday – Friday: 6:00 AM – 12:00 AM", "Mon-Fri: 6am-12am"
+// and single days ("Saturday: 6:00 AM – 12:00 AM"). Single-day rows
+// override ranges (a specific day beats a general range).
+function parseWeeklyHours(haystack: string): Map<number, { open: string; close: string }> {
+	const map = new Map<number, { open: string; close: string }>();
+	const DAY =
+		"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)";
+	const TIME = "(\\d{1,2}(?::\\d{2})?\\s*(?:AM|PM|am|pm))";
+	const rangeRe = new RegExp(
+		`${DAY}\\s*[–—\\-]\\s*${DAY}\\s*:?\\s*${TIME}\\s*[–—\\-]\\s*${TIME}`,
+		"gi",
+	);
+	let m: RegExpExecArray | null;
+	while ((m = rangeRe.exec(haystack)) !== null) {
+		const start = DAY_NUM[m[1].toLowerCase()];
+		const end = DAY_NUM[m[2].toLowerCase()];
+		const open = m[3].trim();
+		const close = m[4].trim();
+		if (start === undefined || end === undefined) continue;
+		let d = start;
+		for (let i = 0; i < 7; i++) {
+			map.set(d, { open, close });
+			if (d === end) break;
+			d = (d + 1) % 7;
+		}
+	}
+	const singleRe = new RegExp(`${DAY}\\s*:\\s*${TIME}\\s*[–—\\-]\\s*${TIME}`, "gi");
+	while ((m = singleRe.exec(haystack)) !== null) {
+		const day = DAY_NUM[m[1].toLowerCase()];
+		const open = m[2].trim();
+		const close = m[3].trim();
+		if (day === undefined) continue;
+		map.set(day, { open, close });
+	}
+	return map;
+}
+
+function formatTodayHours(open: string, close: string, nowMin: number): string {
+	const openMin = timeToMinutes(open);
+	const closeMinRaw = timeToMinutes(close);
+	if (openMin === null || closeMinRaw === null) return `${open} – ${close}`;
+	let closeMin = closeMinRaw;
+	// A close at/after midnight ("12 AM" reads as 0) is the end of
+	// the day when it is not after the open time.
+	if (closeMin <= openMin) closeMin += 24 * 60;
+	let isOpen = nowMin >= openMin && nowMin < closeMin;
+	// Overnight range (closes after midnight): the early-morning
+	// hours belong to yesterday's range.
+	if (!isOpen && closeMin > 24 * 60 && nowMin < closeMin - 24 * 60) {
+		isOpen = true;
+	}
+	if (isOpen) return `Open now · Closes ${close}`;
+	return `Closed · Opens ${open}`;
+}
+
+// Today's hours from a weekly table, in the store's timezone. The
+// `now` parameter is only for tests (a fixed date makes the result
+// deterministic); callers pass nothing and it uses the current time.
+export function extractTodayHours(haystack: string, now: Date = new Date()): string | undefined {
+	const weekly = parseWeeklyHours(haystack);
+	if (weekly.size === 0) return undefined;
+	const weekdayName = new Intl.DateTimeFormat("en-US", {
+		timeZone: STORE_TZ,
+		weekday: "long",
+	}).format(now);
+	const today = DAY_NUM[weekdayName.toLowerCase()];
+	if (today === undefined) return undefined;
+	const entry = weekly.get(today);
+	if (!entry) return undefined;
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone: STORE_TZ,
+		hourCycle: "h23",
+		hour: "numeric",
+		minute: "numeric",
+	}).formatToParts(now);
+	const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+	const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+	return formatTodayHours(entry.open, entry.close, hour * 60 + minute);
+}
+
 // Rating, in the forms snippets use: "4.3 ★ (3.9K)", "4.3 stars",
 // "Rated 4.3 out of 5".
 const RATING_PATTERNS: RegExp[] = [
@@ -146,6 +274,7 @@ export function extractStore(
 	query: string,
 	results: Result[],
 	locationLabel?: string | null,
+	now: Date = new Date(),
 ): StoreResult | null {
 	const trimmed = (query ?? "").trim();
 	if (!trimmed) return null;
@@ -180,7 +309,12 @@ export function extractStore(
 	const address = addressMatch ? addressMatch[0].replace(/\s+/g, " ").trim() : undefined;
 	const phoneMatch = PHONE_RE.exec(haystack);
 	const phone = phoneMatch ? formatPhone(phoneMatch[0]) : undefined;
-	const hours = extractHours(haystack);
+	// Hours for the current day only (Justin's 2026-12-04 request —
+	// not the full weekly table). The weekly table is parsed and
+	// today's row is shown with its open/closed status; when the
+	// snippets carry no weekly table, the one-line status
+	// ("Open · Closes 12 AM") is used instead.
+	const hours = extractTodayHours(haystack, now) ?? extractHours(haystack);
 	const { rating, reviewCount } = extractRating(haystack);
 
 	// The bar: an address AND (a phone number OR hours). Without an
@@ -224,7 +358,13 @@ export function extractStore(
 		: undefined;
 
 	// First image for the query (Tavily hands out query-level images).
-	const image = candidates.find((r) => r.thumbnail?.src)?.thumbnail?.src;
+	// Prefer the store's own result, but show whatever Tavily has —
+	// even a gas-station photo — rather than nothing (Justin's
+	// 2026-12-04 instruction). Only when Tavily returned no image at
+	// all is there no photo.
+	const image =
+		candidates.find((r) => r.thumbnail?.src)?.thumbnail?.src ??
+		(results ?? []).find((r) => r.thumbnail?.src)?.thumbnail?.src;
 
 	return {
 		query: trimmed,
