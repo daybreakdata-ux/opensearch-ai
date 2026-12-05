@@ -21,58 +21,27 @@ function viewportGlobeSize() {
 
 // ── CDN showcase (cobe.vercel.app, slide 2 of 13, "▲ CDN") ──────────
 // Justin's 2026-12-01 screenshot: "Look at this globe, it's what I
-// wanted." This is the Vercel-style edge network globe — 10 edge
-// regions (airport codes) with spinning 3D pyramid markers and live
-// traffic stats on the arcs. Copied verbatim from the cobe repo
-// (website/app/showcases-data.ts): the marker locations, the arc
-// endpoints, the traffic values, and the config below. The only
-// changes are the dark-mode colours (the demo is light-mode only;
-// dark mode inverts the pyramids/labels/arcs so they read on the
-// dark background) and the drag/auto-rotate that Orion already had.
-const CDN_MARKERS = [
-  { id: 'cdn-iad', location: [38.95, -77.45] as [number, number], region: 'iad1' },
-  { id: 'cdn-sfo', location: [37.62, -122.38] as [number, number], region: 'sfo1' },
-  { id: 'cdn-cdg', location: [49.01, 2.55] as [number, number], region: 'cdg1' },
-  { id: 'cdn-hnd', location: [35.55, 139.78] as [number, number], region: 'hnd1' },
-  { id: 'cdn-syd', location: [-33.95, 151.18] as [number, number], region: 'syd1' },
-  { id: 'cdn-gru', location: [-23.43, -46.47] as [number, number], region: 'gru1' },
-  { id: 'cdn-sin', location: [1.36, 103.99] as [number, number], region: 'sin1' },
-  { id: 'cdn-arn', location: [59.65, 17.93] as [number, number], region: 'arn1' },
-  { id: 'cdn-dub', location: [53.43, -6.25] as [number, number], region: 'dub1' },
-  { id: 'cdn-bom', location: [19.09, 72.87] as [number, number], region: 'bom1' },
-];
-
+// wanted." This is the Vercel-style edge network globe — the 6 traffic
+// arcs between the edge regions, in cyan. The arcs are ALWAYS on now
+// (Justin's 2026-12-04 request — "put the arcs back on the globe all
+// the time"). The small icons are GONE (same request — "remove the
+// small icons on the globe"): the CDN demo's spinning 3D pyramid
+// markers, region-code labels, and arc traffic labels ("2.4 TB/s")
+// were all removed, along with the marker dots in the cobe config.
+// What is left is the wireframe globe and the cyan arcs — nothing
+// else floating on it.
 const CDN_ARCS = [
-  { id: 'cdn-arc-1', from: [38.95, -77.45] as [number, number], to: [49.01, 2.55] as [number, number], traffic: '2.4 TB/s' },
-  { id: 'cdn-arc-2', from: [37.62, -122.38] as [number, number], to: [35.55, 139.78] as [number, number], traffic: '1.8 TB/s' },
-  { id: 'cdn-arc-3', from: [49.01, 2.55] as [number, number], to: [1.36, 103.99] as [number, number], traffic: '1.2 TB/s' },
-  { id: 'cdn-arc-4', from: [38.95, -77.45] as [number, number], to: [-23.43, -46.47] as [number, number], traffic: '890 GB/s' },
-  { id: 'cdn-arc-5', from: [35.55, 139.78] as [number, number], to: [-33.95, 151.18] as [number, number], traffic: '720 GB/s' },
-  { id: 'cdn-arc-6', from: [49.01, 2.55] as [number, number], to: [19.09, 72.87] as [number, number], traffic: '650 GB/s' },
+  { id: 'cdn-arc-1', from: [38.95, -77.45] as [number, number], to: [49.01, 2.55] as [number, number] },
+  { id: 'cdn-arc-2', from: [37.62, -122.38] as [number, number], to: [35.55, 139.78] as [number, number] },
+  { id: 'cdn-arc-3', from: [49.01, 2.55] as [number, number], to: [1.36, 103.99] as [number, number] },
+  { id: 'cdn-arc-4', from: [38.95, -77.45] as [number, number], to: [-23.43, -46.47] as [number, number] },
+  { id: 'cdn-arc-5', from: [35.55, 139.78] as [number, number], to: [-33.95, 151.18] as [number, number] },
+  { id: 'cdn-arc-6', from: [49.01, 2.55] as [number, number], to: [19.09, 72.87] as [number, number] },
 ];
 
-// Pyramid face transforms (from the cobe demo's globals.css). Each
-// face is a triangle; the four together form a spinning 3D pyramid
-// that sits on the marker. The face shades give it depth — dark
-// shades in light mode (black pyramid), light shades in dark mode
-// (white pyramid), so it reads on either background.
-const PYRAMID_FACES = [
-  { transform: 'rotateY(0deg) translateZ(4px) rotateX(19.5deg)', light: '#111', dark: '#eee' },
-  { transform: 'rotateY(120deg) translateZ(4px) rotateX(19.5deg)', light: '#333', dark: '#ddd' },
-  { transform: 'rotateY(240deg) translateZ(4px) rotateX(19.5deg)', light: '#555', dark: '#bbb' },
-  { transform: 'rotateX(-90deg) rotateZ(60deg) translateY(4px)', light: '#222', dark: '#eee' },
-];
-
-function Globe({ dark = false, showArcs = false }: { dark?: boolean; showArcs?: boolean }) {
+function Globe({ dark = false }: { dark?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState(0);
-  // The cobe instance, so the arcs can be toggled live without
-  // recreating the globe (see the showArcs effect below).
-  const globeRef = useRef<ReturnType<typeof createGlobe> | null>(null);
-  // Latest showArcs for the creation effect (which does not list it
-  // as a dep — the globe must not rebuild when the arcs toggle).
-  const showArcsRef = useRef(showArcs);
-  showArcsRef.current = showArcs;
 
   // Drag-to-rotate state (Justin's 2026-12-01 request — the globe
   // should react when you drag it with your thumb). These are refs
@@ -129,11 +98,13 @@ function Globe({ dark = false, showArcs = false }: { dark?: boolean; showArcs?: 
       mapSamples: 16000,
       mapBrightness: 10,
       baseColor: [1, 1, 1],
-      // CDN demo: black markers/arcs in light mode. Dark mode inverts
-      // them to white so they read on the dark background. The
-      // markers are small dots (size 0.012) sitting under the HTML
-      // pyramids; the pyramids are the visible markers.
+      // No markers (Justin's 2026-12-04 request — the small icons are
+      // gone). The globe is just the wireframe dots and the arcs.
+      // markerColor is still required by cobe's COBEOptions type
+      // even with no markers, so it stays (it draws nothing when
+      // markers is empty).
       markerColor: dark ? [1, 1, 1] : [0, 0, 0],
+      markers: [],
       // Dark mode: NO ring (Justin's 2026-12-01 request — get rid of
       // the cyan blue ring around the globe). The glow colour is the
       // halo ring cobe draws around the sphere; black is invisible
@@ -142,27 +113,15 @@ function Globe({ dark = false, showArcs = false }: { dark?: boolean; showArcs?: 
       // [0.94, 0.93, 0.91], but the clipPath below cuts the halo off
       // anyway, so no ring shows there either.
       glowColor: dark ? [0, 0, 0] : [0.94, 0.93, 0.91],
-      // CDN markers: the 10 edge regions, each with an id so the HTML
-      // pyramid + label can anchor to it (CSS Anchor Positioning).
-      // markerSize 0.012 and markerElevation 0.02 are the CDN demo's.
-      markers: CDN_MARKERS.map((m) => ({
-        location: m.location,
-        size: 0.012,
-        id: m.id,
+      // CDN arcs: the 6 traffic arcs. They are ALWAYS on now
+      // (Justin's 2026-12-04 request — "put the arcs back on the
+      // globe all the time"). arcWidth 0.5, arcHeight 0.25 are the
+      // CDN demo's.
+      arcs: CDN_ARCS.map((a) => ({
+        from: a.from,
+        to: a.to,
+        id: a.id,
       })),
-      // CDN arcs: the 6 traffic arcs, each with an id so the HTML
-      // traffic label can anchor to it. arcWidth 0.5, arcHeight 0.25
-      // are the CDN demo's. The arcs are only passed when showArcs is
-      // on (Justin's 2026-12-02 request: home idle shows the globe
-      // with no arcs; they appear when a search starts). The
-      // showArcs effect below toggles them live afterwards.
-      arcs: showArcsRef.current
-        ? CDN_ARCS.map((a) => ({
-            from: a.from,
-            to: a.to,
-            id: a.id,
-          }))
-        : [],
       // Arc lines are cyan in BOTH modes (Justin's 2026-12-01 request).
       // Cyan #22D3EE = [0.13, 0.83, 0.93]. (The CDN demo used black
       // arcs in light mode / white in dark mode.)
@@ -193,7 +152,6 @@ function Globe({ dark = false, showArcs = false }: { dark?: boolean; showArcs?: 
     // reports them; when you let go, the leftover flick velocity
     // decays back to the steady auto-rotate.
     let raf = 0;
-    globeRef.current = globe;
     const animate = () => {
       if (!isDraggingRef.current) {
         phiRef.current += 0.0035 + velocityRef.current.phi;
@@ -211,24 +169,9 @@ function Globe({ dark = false, showArcs = false }: { dark?: boolean; showArcs?: 
 
     return () => {
       cancelAnimationFrame(raf);
-      globeRef.current = null;
       globe.destroy();
     };
   }, [size, dark]);
-
-  // Toggle the arcs live when a search starts/stops (Justin's
-  // 2026-12-02 request): home idle shows the globe with no arcs; when
-  // the user hits search the arcs appear and animate. cobe v2's
-  // update() takes Partial<COBEOptions> and re-uploads the arc buffer
-  // (an empty array draws none), so this does NOT recreate the globe
-  // — the rotation keeps going uninterrupted.
-  useEffect(() => {
-    globeRef.current?.update({
-      arcs: showArcs
-        ? CDN_ARCS.map((a) => ({ from: a.from, to: a.to, id: a.id }))
-        : [],
-    });
-  }, [showArcs]);
 
   // Drag to rotate (Justin's 2026-12-01 request — the globe should
   // react when you drag it with your thumb). Pointer events cover
@@ -276,17 +219,11 @@ function Globe({ dark = false, showArcs = false }: { dark?: boolean; showArcs?: 
         // of scrolling the page; grab cursor signals it is draggable.
         touchAction: 'none',
         cursor: 'grab',
-        // NOTE: no overflow-hidden and no clipPath here. The CDN
-        // labels (pyramids + region codes + traffic) are children of
-        // this wrapper and extend ~33px above their markers; a clip
-        // would cut them off near the top of the sphere. The ring
-        // removal lives on the inner div below instead, so the labels
-        // are never clipped.
+        // NOTE: no overflow-hidden and no clipPath here (it used to
+        // protect the marker labels, which are gone now). The ring
+        // removal lives on the inner div below.
       }}
     >
-      {/* Pyramid spin keyframes (from the cobe CDN demo). The style
-          tag lives here so the globe stays self-contained. */}
-      <style>{`@keyframes cdn-pyramid-spin { 0% { transform: rotateX(20deg) rotateY(0deg); } 100% { transform: rotateX(20deg) rotateY(360deg); } }`}</style>
       {/* Inner div: the canvas only. Light mode clips to the
           sphere's circle so the glowing halo (cobe's glowColor ring)
           outside the sphere is cut off, and the drop shadow follows
@@ -313,108 +250,10 @@ function Globe({ dark = false, showArcs = false }: { dark?: boolean; showArcs?: 
           }}
         />
       </div>
-      {/* CDN edge markers: a spinning 3D pyramid + the region code
-          (e.g. "iad1"), anchored to the cobe marker via CSS Anchor
-          Positioning (--cobe-{id}). The opacity/blur follow
-          --cobe-visible-{id}, so a marker fades out as it rotates
-          behind the globe instead of popping. pointer-events none so
-          the labels never block a thumb drag. */}
-      {CDN_MARKERS.map((m) => (
-        <div
-          key={m.id}
-          style={{
-            position: 'absolute',
-            bottom: 'anchor(top)',
-            left: 'anchor(center)',
-            translate: '-50% 0',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 6,
-            transition: 'opacity 0.3s, filter 0.3s',
-            pointerEvents: 'none',
-            positionAnchor: `--cobe-${m.id}`,
-            opacity: `var(--cobe-visible-${m.id}, 0)`,
-            filter: `blur(calc((1 - var(--cobe-visible-${m.id}, 0)) * 8px))`,
-          } as React.CSSProperties}
-        >
-          <div
-            style={{
-              width: 12,
-              height: 12,
-              position: 'relative',
-              transformStyle: 'preserve-3d',
-              animation: 'cdn-pyramid-spin 4s linear infinite',
-            }}
-          >
-            {PYRAMID_FACES.map((f, i) => (
-              <div
-                key={i}
-                style={{
-                  position: 'absolute',
-                  left: -0.5,
-                  top: 0,
-                  width: 0,
-                  height: 0,
-                  borderLeft: '6.5px solid transparent',
-                  borderRight: '6.5px solid transparent',
-                  borderBottom: `13px solid ${dark ? f.dark : f.light}`,
-                  transformOrigin: 'center bottom',
-                  transform: f.transform,
-                }}
-              />
-            ))}
-          </div>
-          <span
-            style={{
-              fontFamily: 'monospace',
-              fontSize: '0.55rem',
-              color: dark ? '#fff' : '#000',
-              background: dark ? '#111' : '#fff',
-              padding: '2px 6px',
-              borderRadius: 3,
-              letterSpacing: '0.05em',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-            }}
-          >
-            {m.region}
-          </span>
-        </div>
-      ))}
-      {/* CDN arc traffic labels (e.g. "2.4 TB/s"), anchored to the
-          arc midpoint via --cobe-arc-{id}. Same fade/blur as the
-          markers, so a label fades as its arc rotates behind the
-          globe. Black pill in light mode (as in the demo), white
-          pill in dark mode so it reads on the dark background.
-          Only rendered while the arcs are on (Justin's 2026-12-02
-          request) — when the arcs are hidden their labels hide too. */}
-      {showArcs &&
-        CDN_ARCS.map((a) => (
-          <div
-            key={a.id}
-            style={{
-              position: 'absolute',
-              bottom: 'anchor(top)',
-              left: 'anchor(center)',
-              translate: '-50% 0',
-              fontFamily: 'monospace',
-              fontSize: '0.5rem',
-              color: dark ? '#000' : '#fff',
-              background: dark ? '#fff' : '#000',
-              padding: '3px 8px',
-              borderRadius: 4,
-              whiteSpace: 'nowrap',
-              transition: 'opacity 0.3s, filter 0.3s',
-              pointerEvents: 'none',
-              positionAnchor: `--cobe-arc-${a.id}`,
-              opacity: `var(--cobe-visible-arc-${a.id}, 0)`,
-              filter: `blur(calc((1 - var(--cobe-visible-arc-${a.id}, 0)) * 8px))`,
-            } as React.CSSProperties}
-          >
-            {a.traffic}
-          </div>
-        ))}
+      {/* No overlays on the globe (Justin's 2026-12-04 request —
+          "remove the small icons on the globe"). The pyramids, region
+          codes, and arc traffic labels are gone; the globe is just
+          the wireframe dots and the cyan arcs. */}
     </div>
   );
 }
