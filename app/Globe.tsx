@@ -39,8 +39,154 @@ const CDN_ARCS = [
   { id: 'cdn-arc-6', from: [49.01, 2.55] as [number, number], to: [19.09, 72.87] as [number, number] },
 ];
 
+// ── Moving pulses on the arcs ──────────────────────────────────────
+// Justin's 2026-12-05 request — "I want the arcs to be moving."
+// The arcs are static lines in cobe, and cobe has no way to animate
+// anything along them: markers sit on the surface (radius 0.8 +
+// markerElevation), below the arc, and the arc height itself is tied
+// to markerElevation, so a marker can never ride the arc. So the
+// pulses are glowing dots drawn on a transparent 2D canvas layered
+// over the globe, using cobe's own math (read from
+// node_modules/cobe/dist/index.esm.js) so they land exactly on the
+// arcs:
+//  - lat/lng -> unit vector: U([lat,lng]) =
+//    [-cos(lat)cos(lng-180), sin(lat), cos(lat)sin(lng-180)]
+//  - arc curve: quadratic Bezier from d = from*(0.8+markerElev)
+//    through control o = midDir*(0.8+arcHeight+markerElev) to
+//    e = to*(0.8+markerElev), midDir = normalize(from+to)
+//    (arc vertex shader: F = (1-t)^2 d + 2(1-t)t o + t^2 e)
+//  - rotation: the same matrix cobe applies (arc/marker shaders):
+//    x' = cos(phi)x + sin(phi)z
+//    y' = sin(phi)sin(theta)x + cos(theta)y - cos(phi)sin(theta)z
+//    z' = -sin(phi)cos(theta)x + sin(theta)y + cos(phi)cos(theta)z
+//  - screen (square canvas, scale 1, offset 0): css px =
+//    ((x+1)/2*size, (1-y)/2*size)
+//  - visible when q.z >= 0 (front) or outside the globe's
+//    silhouette (hypot(x,y) >= 0.8) — same rule as cobe's arc
+//    fragment shader (discards s<0 && t<.8).
+// Verified numerically (node /tmp/pulse-math-test.mjs): endpoints
+// and midpoints match cobe's own X() midpoint formula, and the
+// rotation matches cobe's O().
+const MARKER_ELEVATION = 0.02;
+const ARC_HEIGHT = 0.25;
+const GLOBE_RADIUS = 0.8; // cobe's ee
+
+type Vec3 = [number, number, number];
+
+function latLngToVec(lat: number, lng: number): Vec3 {
+  const r = (lat * Math.PI) / 180;
+  const a = (lng * Math.PI) / 180 - Math.PI;
+  return [-Math.cos(r) * Math.cos(a), Math.sin(r), Math.cos(r) * Math.sin(a)];
+}
+
+// The arc's Bezier control vectors, precomputed once (the arcs never
+// change). d/e are the endpoints at the base radius, o is the control
+// point at the arc-height radius.
+function arcVectors(from: [number, number], to: [number, number]) {
+  const f = latLngToVec(from[0], from[1]);
+  const t = latLngToVec(to[0], to[1]);
+  const baseR = GLOBE_RADIUS + MARKER_ELEVATION;
+  const ctrlR = GLOBE_RADIUS + ARC_HEIGHT + MARKER_ELEVATION;
+  const d: Vec3 = [f[0] * baseR, f[1] * baseR, f[2] * baseR];
+  const e: Vec3 = [t[0] * baseR, t[1] * baseR, t[2] * baseR];
+  const sx = f[0] + t[0];
+  const sy = f[1] + t[1];
+  const sz = f[2] + t[2];
+  const len = Math.hypot(sx, sy, sz);
+  // Antipodal fallback (cobe uses (0,1,0)); none of our arcs are
+  // antipodal, this is just so the math never divides by zero.
+  const mid: Vec3 = len > 1e-3 ? [sx / len, sy / len, sz / len] : [0, 1, 0];
+  const o: Vec3 = [mid[0] * ctrlR, mid[1] * ctrlR, mid[2] * ctrlR];
+  return { d, o, e };
+}
+const ARC_VECTORS = CDN_ARCS.map((a) => arcVectors(a.from, a.to));
+
+function arcPointAt(v: { d: Vec3; o: Vec3; e: Vec3 }, t: number): Vec3 {
+  const u = 1 - t;
+  return [
+    u * u * v.d[0] + 2 * u * t * v.o[0] + t * t * v.e[0],
+    u * u * v.d[1] + 2 * u * t * v.o[1] + t * t * v.e[1],
+    u * u * v.d[2] + 2 * u * t * v.o[2] + t * t * v.e[2],
+  ];
+}
+
+function rotateVec(v: Vec3, phi: number, theta: number): Vec3 {
+  const c = Math.cos(theta);
+  const d = Math.cos(phi);
+  const e = Math.sin(theta);
+  const f = Math.sin(phi);
+  return [
+    d * v[0] + f * v[2],
+    f * e * v[0] + c * v[1] - d * e * v[2],
+    -f * c * v[0] + e * v[1] + d * c * v[2],
+  ];
+}
+
+// One pulse per arc, staggered so they don't move in lockstep.
+// A full trip along an arc takes PULSE_MS.
+const PULSE_MS = 3000;
+const PULSE_OFFSETS = [0, 0.37, 0.13, 0.61, 0.29, 0.83];
+
+// The pulse sprite: a soft glowing dot (white core, cyan halo) drawn
+// once and stamped with drawImage each frame — much cheaper than a
+// fresh radial gradient per dot per frame.
+function makePulseSprite(): HTMLCanvasElement {
+  const s = document.createElement('canvas');
+  s.width = 64;
+  s.height = 64;
+  const c = s.getContext('2d');
+  if (c) {
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.3, 'rgba(34,211,238,0.95)');
+    g.addColorStop(1, 'rgba(34,211,238,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+  }
+  return s;
+}
+
+function drawPulses(
+  ctx: CanvasRenderingContext2D,
+  sprite: HTMLCanvasElement,
+  size: number,
+  phi: number,
+  theta: number,
+  now: number,
+) {
+  ctx.clearRect(0, 0, size, size);
+  for (let i = 0; i < ARC_VECTORS.length; i++) {
+    const phase = ((((now / PULSE_MS) + PULSE_OFFSETS[i]) % 1) + 1) % 1;
+    // Head dot + two trailing dots (a short comet tail).
+    const dots = [
+      { t: phase, r: Math.max(3, size * 0.013), a: 1 },
+      { t: phase - 0.045, r: Math.max(2, size * 0.009), a: 0.55 },
+      { t: phase - 0.09, r: Math.max(1.5, size * 0.006), a: 0.3 },
+    ];
+    for (const dot of dots) {
+      if (dot.t < 0) continue;
+      const p = arcPointAt(ARC_VECTORS[i], dot.t);
+      const q = rotateVec(p, phi, theta);
+      const radial = Math.hypot(q[0], q[1]);
+      // Behind the globe and inside the disc: cobe doesn't draw the
+      // arc there either, so neither do we.
+      if (q[2] < 0 && radial < GLOBE_RADIUS) continue;
+      // Soft fade as the dot rounds the limb, instead of popping.
+      const fade = Math.min(1, Math.max(0, (q[2] + 0.25) / 0.5));
+      if (fade <= 0) continue;
+      const x = ((q[0] + 1) / 2) * size;
+      const y = ((1 - q[1]) / 2) * size;
+      ctx.globalAlpha = dot.a * fade;
+      const r = dot.r;
+      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 function Globe({ dark = false }: { dark?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState(0);
 
   // Drag-to-rotate state (Justin's 2026-12-01 request — the globe
@@ -79,7 +225,15 @@ function Globe({ dark = false }: { dark?: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!canvasRef?.current || size <= 0) return;
+    if (!canvasRef?.current || !overlayRef?.current || size <= 0) return;
+
+    // The pulse overlay: same 2x backing store as the globe canvas
+    // (devicePixelRatio 2); the animate loop draws in CSS pixels.
+    const overlay = overlayRef.current;
+    const octx = overlay.getContext('2d');
+    const sprite = makePulseSprite();
+    overlay.width = size * 2;
+    overlay.height = size * 2;
 
     const globe = createGlobe(canvasRef.current, {
       devicePixelRatio: 2,
@@ -127,8 +281,8 @@ function Globe({ dark = false }: { dark?: boolean }) {
       // arcs in light mode / white in dark mode.)
       arcColor: [0.13, 0.83, 0.93],
       arcWidth: 0.5,
-      arcHeight: 0.25,
-      markerElevation: 0.02,
+      arcHeight: ARC_HEIGHT,
+      markerElevation: MARKER_ELEVATION,
       scale: 1,
       // Opacity 0.7 in BOTH modes (the CDN demo's value). Dark mode
       // used to be 0.2, but the gradient showed through the dark
@@ -163,6 +317,13 @@ function Globe({ dark = false }: { dark?: boolean }) {
         thetaRef.current = Math.max(-1, Math.min(1, thetaRef.current));
       }
       globe.update({ phi: phiRef.current, theta: thetaRef.current });
+      // Moving pulses on the arcs (Justin's 2026-12-05 request).
+      // Same angles as the globe, so the dots track the arcs exactly
+      // through auto-rotate and drags.
+      if (octx) {
+        octx.setTransform(2, 0, 0, 2, 0, 0);
+        drawPulses(octx, sprite, size, phiRef.current, thetaRef.current, performance.now());
+      }
       raf = requestAnimationFrame(animate);
     };
     raf = requestAnimationFrame(animate);
@@ -249,11 +410,28 @@ function Globe({ dark = false }: { dark?: boolean }) {
             aspectRatio: 1,
           }}
         />
+        {/* Moving pulses on the arcs (Justin's 2026-12-05 request —
+            "I want the arcs to be moving"). A transparent 2D canvas
+            over the globe; pointer-events none so drags still reach
+            the globe. It lives inside this clipped div so light mode
+            clips it to the sphere's circle exactly like the globe
+            canvas. */}
+        <canvas
+          ref={overlayRef}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            pointerEvents: 'none',
+          }}
+        />
       </div>
-      {/* No overlays on the globe (Justin's 2026-12-04 request —
+      {/* No icons on the globe (Justin's 2026-12-04 request —
           "remove the small icons on the globe"). The pyramids, region
           codes, and arc traffic labels are gone; the globe is just
-          the wireframe dots and the cyan arcs. */}
+          the wireframe dots, the cyan arcs, and the pulses riding
+          them. */}
     </div>
   );
 }
