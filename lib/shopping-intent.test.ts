@@ -5,7 +5,7 @@
 // Exit code 0 = every case passed; non-zero lists the failures.
 // This is a standalone check, not part of the app bundle — it is
 // never imported by any page or route.
-import { isShoppingQuery } from "./shopping-intent";
+import { isShoppingQuery, findStore, stripStore } from "./shopping-intent";
 
 // [query, expected] — expected true means "routes to the shopping
 // card", false means "falls through to normal search / store card".
@@ -93,4 +93,37 @@ for (const [query, expected] of CASES) {
 console.log(
 	`${CASES.length - failures}/${CASES.length} shopping-intent cases passed.`,
 );
+
+// findStore / stripStore — the store a query names, and the product
+// part left after removing it (for a store's own SerpApi engine).
+const STORE_CASES: [string, string | null, string][] = [
+	// [query, expected store key, expected product query]
+	["Lego sets at Walmart", "walmart", "Lego sets"],
+	["lego sets at walmart", "walmart", "lego sets"],
+	["Walmart Lego sets", "walmart", "Lego sets"],
+	["Lego sets from Walmart", "walmart", "Lego sets"],
+	["iPhone at Best Buy", "bestbuy", "iPhone"],
+	["Nike shoes at Target", "target", "Nike shoes"],
+	["Lego sets on Amazon", "amazon", "Lego sets"],
+	["Lego sets at Lowe's", "lowes", "Lego sets"],
+	["Lego sets at Sam's Club", "samsclub", "Lego sets"],
+	["Lego sets", null, "Lego sets"],
+	["buy Lego sets", null, "buy Lego sets"],
+	["Walmart", "walmart", ""],
+];
+let storeFailures = 0;
+for (const [query, expectedStore, expectedProduct] of STORE_CASES) {
+	const gotStore = findStore(query);
+	const gotProduct = stripStore(query);
+	if (gotStore !== expectedStore || gotProduct !== expectedProduct) {
+		storeFailures++;
+		console.log(
+			`FAIL "${query}"\n  expected store: ${JSON.stringify(expectedStore)}, product: ${JSON.stringify(expectedProduct)}\n  got store:      ${JSON.stringify(gotStore)}, product: ${JSON.stringify(gotProduct)}`,
+		);
+	}
+}
+console.log(
+	`${STORE_CASES.length - storeFailures}/${STORE_CASES.length} store cases passed.`,
+);
+failures += storeFailures;
 if (failures > 0) throw new Error(`${failures} shopping-intent case(s) failed`);
