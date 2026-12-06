@@ -6,6 +6,7 @@ import ParticleGlobe from './ParticleGlobe';
 import SolidGlobe from './SolidGlobe';
 import Constellation from './Constellation';
 import NeuralNetwork from './NeuralNetwork';
+import Logo3D from './Logo3D';
 import { useTheme } from '../theme';
 
 // ── /test — animation sandbox (NOT linked anywhere) ─────────────────
@@ -14,21 +15,20 @@ import { useTheme } from '../theme';
 // 2026-12-03: he asked to see two more animations in place of the
 // globe — a constellation starfield and a neural network — so the
 // page now has a view selector (Globe / Constellation / Neural).
-// 2026-12-03: he picked the globe, but the dot globe is glitchy on
-// his phone — so there is now a Solid view: the same look with a
-// smooth sphere instead of dots (SolidGlobe). It is the default view.
-// The home globe is untouched — this page only renders the candidates
-// against the real app background gradient (Blobs), in both themes.
-// Reachable only by typing /test; no link, button, or nav entry
-// points here from anywhere in the app. Minimal: animation + toggles,
-// no search box, no extra UI.
-type View = 'globe' | 'solid' | 'constellation' | 'neural';
+// 2026-12-06: Justin asked for the Orion logo itself as a real 3D
+// element, viewed from the left, to consider replacing the globe —
+// so there is now a Logo 3D view (Logo3D), and it is the default
+// until he decides. The home globe is untouched — this page only
+// renders the candidates against the real app background gradient
+// (Blobs), in both themes.
+type View = 'globe' | 'solid' | 'constellation' | 'neural' | 'logo3d';
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'globe', label: 'Globe' },
   { id: 'solid', label: 'Solid' },
   { id: 'constellation', label: 'Constellation' },
   { id: 'neural', label: 'Neural' },
+  { id: 'logo3d', label: 'Logo 3D' },
 ];
 
 const pill =
@@ -39,12 +39,12 @@ const pillActive =
 export default function TestPage() {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
-  // Default is the solid globe (Justin's 2026-12-03 pick: the dot
-  // globe is glitchy on his phone, so the smooth-sphere version is
-  // what he sees first). Arcs start OFF, matching the home page idle
-  // state (no arcs until a search starts); the toggle lets Justin see
-  // them on/off.
-  const [view, setView] = useState<View>('solid');
+  // Default is the 3D logo (Justin's 2026-12-06 request — he asked
+  // to see the logo as a real 3D element, viewed from the left, to
+  // consider replacing the globe). Arcs start OFF, matching the home
+  // page idle state (no arcs until a search starts); the toggle lets
+  // Justin see them on/off.
+  const [view, setView] = useState<View>('logo3d');
   const [showArcs, setShowArcs] = useState(false);
 
   return (
@@ -56,6 +56,7 @@ export default function TestPage() {
       {view === 'solid' && <SolidGlobe dark={isDark} />}
       {view === 'constellation' && <Constellation dark={isDark} />}
       {view === 'neural' && <NeuralNetwork dark={isDark} />}
+      {view === 'logo3d' && <Logo3D />}
       {/* Minimal test controls only: view selector + theme, and the
           arcs toggle when the globe is showing (arcs are a globe
           feature). Nothing else. */}
