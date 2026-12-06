@@ -107,3 +107,28 @@ export function isShoppingQuery(query: string): boolean {
 	if (stores && stores.length > 0 && hasProductTerm(q)) return true;
 	return false;
 }
+
+/** The store a query names, as a canonical key ("walmart",
+ * "bestbuy", "target", ...), or null when it names none. Used by
+ * the shopping fetch to pick a store's own SerpApi engine when one
+ * exists (Walmart), so "Lego sets at Walmart" returns actual
+ * Walmart listings instead of Google Shopping's mixed merchants. */
+export function findStore(query: string): string | null {
+	const q = (query ?? "").trim();
+	if (!q) return null;
+	const matches = q.match(STORE_RE);
+	if (!matches || matches.length === 0) return null;
+	const first = matches[0] ?? "";
+	return first.toLowerCase().replace(/['\s]+/g, "");
+}
+
+/** The query with any store name (and the dangling "at"/"from"/"on"
+ * before it) removed — the product part to send to a store's own
+ * engine ("Lego sets at Walmart" -> "Lego sets"). */
+export function stripStore(query: string): string {
+	const withoutStore = (query ?? "").replace(STORE_RE, " ");
+	return withoutStore
+		.replace(/\b(at|from|on)\b/gi, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
