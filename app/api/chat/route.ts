@@ -22,6 +22,8 @@ import { parseCurrencyQuery } from "@/lib/currency-intent";
 import { getCurrency } from "@/lib/currency";
 import { isAirQualityQuery } from "@/lib/air-quality-intent";
 import { getAirQuality, getAirQualityByCoords } from "@/lib/air-quality";
+import { isShoppingQuery } from "@/lib/shopping-intent";
+import { getShopping } from "@/lib/shopping";
 import { extractStore } from "@/lib/store";
 
 
@@ -225,6 +227,45 @@ export const POST = async (request: Request): Promise<Response> => {
 			return new StreamingTextResponse(textStream, {}, streamData);
 		}
 		// Air-quality fetch failed — fall through to the normal search.
+	}
+
+	// Intent router part 4 (Justin's 2026-12-06 request): a shopping
+	// question goes to SerpApi Google Shopping and comes back as
+	// structured data for the shopping card — no Tavily search, no
+	// Gemini call, so it's instant. Same pattern as weather, currency
+	// and air quality: runs before the Google key check because
+	// shopping doesn't need Gemini at all. Anything that isn't
+	// shopping, and any shopping fetch that fails (no key, bad key,
+	// quota exhausted, empty results), falls through to the normal
+	// search below — never an error card for a shopping question.
+	// Follow-ups (body.data set) never re-route: they're about the
+	// current topic, not a new shopping question. Ordered after
+	// air quality and before the store card, so a product search
+	// ("Lego sets at Walmart") hits shopping, not the store card.
+	if (!body.data && isShoppingQuery(body.input)) {
+		const shopping = await getShopping(body.input);
+		if (shopping) {
+			await incrStat("searches");
+			const streamData = new StreamData();
+			streamData.append({
+				type: "shopping",
+				query: body.input,
+				data: shopping,
+			} as unknown as JSONValue);
+			streamData.close();
+			// A one-line summary rides along as the text part (the
+			// shopping card is what renders; this is a fallback so
+			// the stream still carries an answer).
+			const summary = `${shopping.products.length} product${shopping.products.length === 1 ? "" : "s"} for "${shopping.query}".`;
+			const textStream = new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(summary));
+					controller.close();
+				},
+			}).pipeThrough(createStreamDataTransformer());
+			return new StreamingTextResponse(textStream, {}, streamData);
+		}
+		// Shopping fetch failed — fall through to the normal search.
 	}
 
 	if (!googleApiKey) {
