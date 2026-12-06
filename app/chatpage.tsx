@@ -443,31 +443,41 @@ function ChatPage({ user }: { user: Session | null }) {
     return (showCitations: boolean) => (showCitations ? show : hide);
   }, [searchResultsData]);
 
-  // Scroll-to-uncollapse for the sources (Justin's 2026-12-02 request):
-  // the sources start collapsed at the bottom, and when the user
-  // scrolls to the bottom of the answer they expand with a smooth
-  // height animation. On mobile the answer scrolls inside its own
-  // container; on desktop the page itself scrolls. Either way it only
-  // fires once per search — a manual toggle disables it, so it never
-  // re-expands after the user chose to collapse.
+  // Scroll-to-uncollapse for the sources (Justin's 2026-12-02 request,
+  // re-collapse on scroll-up 2026-12-06): the sources start collapsed
+  // at the bottom, and when the user scrolls to the bottom of the
+  // answer they expand with a smooth height animation. Scrolling back
+  // up collapses them again — but only when the scroll opened them.
+  // A manual tap to open or close takes over: the sources stay as the
+  // user left them and the scroll no longer opens or closes them for
+  // this search. On mobile the answer scrolls inside its own
+  // container; on desktop the page itself scrolls.
   const maybeAutoExpandSources = () => {
-    if (sourcesAutoExpandedRef.current) return;
-    sourcesAutoExpandedRef.current = true;
+    if (sourcesManualRef.current) return;
+    if (sourcesAutoOpenedRef.current) return;
+    sourcesAutoOpenedRef.current = true;
     setSourcesOpen(true);
+  };
+  const maybeAutoCollapseSources = () => {
+    if (!sourcesAutoOpenedRef.current) return;
+    sourcesAutoOpenedRef.current = false;
+    setSourcesOpen(false);
   };
   const handleAnswerScroll = () => {
     const el = answerScrollRef.current;
-    if (!el || sourcesAutoExpandedRef.current) return;
+    if (!el || sourcesManualRef.current) return;
     // Only when the answer actually scrolls (a short answer that fits
     // has nothing to scroll to); near the bottom, within 48px.
     if (el.scrollHeight <= el.clientHeight) return;
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
       maybeAutoExpandSources();
+    } else {
+      maybeAutoCollapseSources();
     }
   };
   useEffect(() => {
     const onWindowScroll = () => {
-      if (sourcesAutoExpandedRef.current) return;
+      if (sourcesManualRef.current) return;
       // Mobile uses the answer container's own scroll (above); the
       // page itself doesn't scroll there.
       if (window.innerWidth < 768) return;
@@ -475,6 +485,8 @@ function ChatPage({ user }: { user: Session | null }) {
       if (!el) return;
       if (el.getBoundingClientRect().top <= window.innerHeight - 100) {
         maybeAutoExpandSources();
+      } else {
+        maybeAutoCollapseSources();
       }
     };
     window.addEventListener("scroll", onWindowScroll, { passive: true });
@@ -499,10 +511,12 @@ function ChatPage({ user }: { user: Session | null }) {
   // page shows just the "Sources (N)" bar at the bottom, and it
   // uncollapses when the user scrolls to the bottom of the answer.
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  // True once the sources were auto-expanded for this search, or the
-  // user toggled them by hand — either way the scroll handler must not
-  // re-expand them after the user chose to collapse them.
-  const sourcesAutoExpandedRef = useRef(false);
+  // True once the user toggled the sources by hand this search — the
+  // scroll handler must not open or close them after that. True only
+  // while the sources are open because the scroll auto-expanded them,
+  // so a scroll back up can close them again.
+  const sourcesManualRef = useRef(false);
+  const sourcesAutoOpenedRef = useRef(false);
   // The scrollable answer container (mobile app shell) and the sources
   // section, for the scroll-to-uncollapse detection.
   const answerScrollRef = useRef<HTMLDivElement | null>(null);
@@ -971,7 +985,8 @@ function ChatPage({ user }: { user: Session | null }) {
     activeSearchQuery.current = query;
     // A new search starts with the sources collapsed and the
     // auto-expand armed again.
-    sourcesAutoExpandedRef.current = false;
+    sourcesManualRef.current = false;
+    sourcesAutoOpenedRef.current = false;
     setSourcesOpen(false);
     // A new search is a new topic: clear the previous conversation so
     // the answer on screen always belongs to the sources on screen.
@@ -1811,10 +1826,11 @@ function ChatPage({ user }: { user: Session | null }) {
                 <button
                   type="button"
                   onClick={() => {
-                    // A manual toggle disables the scroll auto-expand for
-                    // this search, so it never re-opens after the user
-                    // chose to collapse.
-                    sourcesAutoExpandedRef.current = true;
+                    // A manual toggle takes over for this search: the
+                    // scroll no longer opens or closes the sources,
+                    // so they stay exactly as the user left them.
+                    sourcesManualRef.current = true;
+                    sourcesAutoOpenedRef.current = false;
                     setSourcesOpen((o) => !o);
                   }}
                   aria-expanded={sourcesOpen}
