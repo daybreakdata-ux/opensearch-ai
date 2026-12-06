@@ -1,49 +1,47 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ── Logo3D — the Orion logo as a real 3D element (test page only) ───
 // Justin's 2026-12-06 request: build the three-bar Orion mark as a
-// real 3D element (not a flat image) so he can decide whether it
-// replaces the globe on the home page. Viewed from the LEFT — the
-// extrusion faces the opposite way from the image render (which was
-// viewed from the right).
+// real 3D element so he can decide whether it replaces the globe on
+// the home page — and make it look as good as the AI render (glossy
+// cyan bars, beveled edges, soft reflections). The first canvas
+// version was flat-shaded and the bars merged into one blob, so this
+// is a proper Three.js scene: the exact SVG polygons extruded with
+// rounded bevels, a glossy clearcoat material, and a studio
+// environment for reflections.
 //
-// Geometry: the three bars are the exact polygons from
-// app/assets/logo.svg (viewBox 0 0 93 132), extruded along Z by 20
-// logo units. Each bar is a prism: front face (the polygon at z=0),
-// back face (z=-DEPTH), and one side quad per edge. Faces are
-// flat-shaded from a front-right-top light, painter's-sorted, and
-// back-face culled — the same real-time 3D projection approach as
-// the /test page's other canvas renderers, no new dependency.
+// Viewed from the LEFT — the extrusion faces the opposite way from
+// the image render (which was viewed from the right). The logo group
+// is rotated +30deg around Y (verified with a Python replica of the
+// projection: +30deg shows the extrusion on the left side of each
+// bar) and sways gently around it (22-38deg) so it stays
+// left-facing. Drag to rotate freely; the drag offset eases back to
+// the sway when released.
 //
-// Viewing angle (verified with a Python replica of this exact math
-// before building): rotating +30deg around Y shows the extrusion on
-// the LEFT side of each bar (the left view); -30deg shows it on the
-// right. The default is +30deg, and the logo sways gently around it
-// (22-38deg) so it stays left-facing. Drag to rotate freely; the
-// drag offset eases back to the sway when released.
-
-type Vec3 = [number, number, number];
+// Extrusion is SHALLOW (6 units + 2-unit bevels = 10 total): the
+// bars are only 14-15 units apart, so a deep extrusion fills the
+// gaps when the logo turns and the three bars merge into one blob
+// (Justin's 2026-12-06 "No good"). At 10 the gap stays open across
+// the whole sway.
 
 const BARS: [number, number][][] = [
   [[0, 52], [22, 31], [22, 98], [0, 119]],
   [[37, 21], [59, 0], [59, 113], [37, 132]],
   [[73, 35], [93, 52], [93, 91], [73, 108]],
 ];
-const CYAN: [number, number, number] = [34, 211, 238];
-// Shallow extrusion: the bars are only 14-15 units apart, so a
-// deep extrusion fills the gaps when the logo turns and the three
-// bars merge into one blob (Justin's 2026-12-06 "No good" — his
-// phone showed a single merged mass). At depth 10 the gap stays
-// open across the whole sway (22-38deg), verified with a Python
-// replica of this exact math before rebuilding.
-const DEPTH = 10;
+const CYAN = 0x22d3ee;
 const CX = 46.5;
 const CY = 66;
-// Light from front-right-top, so the front faces stay bright cyan
-// when viewed from the left and the left side faces read darker.
-const LIGHT: Vec3 = [0.25, -0.35, 0.9];
+// Extrusion depth + bevels. Total depth = DEPTH + 2*bevelThickness.
+const DEPTH = 6;
+const BEVEL_THICKNESS = 2;
+const BEVEL_SIZE = 1.5;
+const BEVEL_SEGMENTS = 3;
+const GROUP_SCALE = 0.045;
 const BASE_RY = (30 * Math.PI) / 180;
 const BASE_RX = (-8 * Math.PI) / 180;
 const SWAY_AMP = (8 * Math.PI) / 180;
@@ -57,66 +55,8 @@ function viewportLogoSize() {
   );
 }
 
-function rotY(p: Vec3, th: number): Vec3 {
-  const [x, y, z] = p;
-  const c = Math.cos(th);
-  const s = Math.sin(th);
-  return [x * c + z * s, y, -x * s + z * c];
-}
-
-function rotX(p: Vec3, th: number): Vec3 {
-  const [x, y, z] = p;
-  const c = Math.cos(th);
-  const s = Math.sin(th);
-  return [x, y * c - z * s, y * s + z * c];
-}
-
-function faceNormal(a: Vec3, b: Vec3, c: Vec3): Vec3 {
-  const ux = b[0] - a[0];
-  const uy = b[1] - a[1];
-  const uz = b[2] - a[2];
-  const vx = c[0] - a[0];
-  const vy = c[1] - a[1];
-  const vz = c[2] - a[2];
-  const nx = uy * vz - uz * vy;
-  const ny = uz * vx - ux * vz;
-  const nz = ux * vy - uy * vx;
-  const L = Math.hypot(nx, ny, nz) || 1;
-  return [nx / L, ny / L, nz / L];
-}
-
-function shade(n: Vec3): number {
-  const L = Math.hypot(LIGHT[0], LIGHT[1], LIGHT[2]);
-  const lx = LIGHT[0] / L;
-  const ly = LIGHT[1] / L;
-  const lz = LIGHT[2] / L;
-  const d = Math.max(0, n[0] * lx + n[1] * ly + n[2] * lz);
-  return 0.25 + 0.75 * d;
-}
-
-interface Face {
-  verts: Vec3[];
-}
-
-function buildFaces(): Face[] {
-  const faces: Face[] = [];
-  for (const bar of BARS) {
-    const pts = bar.map(([x, y]) => [x - CX, y - CY] as [number, number]);
-    const front: Vec3[] = pts.map(([x, y]) => [x, y, 0]);
-    const back: Vec3[] = pts.map(([x, y]) => [x, y, -DEPTH]);
-    faces.push({ verts: front });
-    faces.push({ verts: back });
-    const n = pts.length;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      faces.push({ verts: [front[i], front[j], back[j], back[i]] });
-    }
-  }
-  return faces;
-}
-
 export default function Logo3D() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mountRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef({
     dragging: false,
     lastX: 0,
@@ -126,29 +66,91 @@ export default function Logo3D() {
   });
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const faces = buildFaces();
-    let raf = 0;
+    const mount = mountRef.current;
+    if (!mount) return;
     let size = viewportLogoSize();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+    // Renderer: transparent so the Blobs gradient shows through.
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+    });
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(size, size);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    mount.appendChild(renderer.domElement);
+    renderer.domElement.style.touchAction = 'none';
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+    camera.position.set(0, 0, 14);
+    camera.lookAt(0, 0, 0);
+
+    // Studio environment for reflections — this is what makes the
+    // clearcoat read as glossy instead of flat.
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // Lights: a key light from front-right-top and a soft fill from
+    // the left, plus low ambient so the shadows stay deep.
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    key.position.set(4, 6, 8);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0x88ccff, 0.7);
+    fill.position.set(-6, 2, 6);
+    scene.add(fill);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+
+    // The logo: one extruded, beveled mesh per bar, in a group.
+    const group = new THREE.Group();
+    const material = new THREE.MeshPhysicalMaterial({
+      color: CYAN,
+      metalness: 0.1,
+      roughness: 0.18,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.0,
+    });
+    for (const bar of BARS) {
+      const shape = new THREE.Shape();
+      bar.forEach(([x, y], i) => {
+        // SVG y points down; Three.js y points up, so flip y.
+        const px = x - CX;
+        const py = CY - y;
+        if (i === 0) shape.moveTo(px, py);
+        else shape.lineTo(px, py);
+      });
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: DEPTH,
+        bevelEnabled: true,
+        bevelThickness: BEVEL_THICKNESS,
+        bevelSize: BEVEL_SIZE,
+        bevelSegments: BEVEL_SEGMENTS,
+        steps: 1,
+      });
+      // Centre the extrusion on z=0 so the group rotates cleanly.
+      geo.translate(0, 0, -(DEPTH / 2 + BEVEL_THICKNESS));
+      const mesh = new THREE.Mesh(geo, material);
+      group.add(mesh);
+    }
+    group.scale.setScalar(GROUP_SCALE);
+    scene.add(group);
+
     const resize = () => {
       size = viewportLogoSize();
-      canvas.width = Math.round(size * dpr);
-      canvas.height = Math.round(size * dpr);
-      canvas.style.width = `${size}px`;
-      canvas.style.height = `${size}px`;
+      renderer.setSize(size, size);
+      camera.aspect = 1;
+      camera.updateProjectionMatrix();
     };
-    resize();
     window.addEventListener('resize', resize);
 
-    const draw = (now: number) => {
+    let raf = 0;
+    const animate = (now: number) => {
       const drag = dragRef.current;
-      // Ease the drag offset back to 0 when not dragging, so the
-      // logo settles back into its left-facing sway.
       if (!drag.dragging) {
         drag.dry *= 0.92;
         drag.drx *= 0.92;
@@ -156,43 +158,14 @@ export default function Logo3D() {
         if (Math.abs(drag.drx) < 0.0005) drag.drx = 0;
       }
       const sway = SWAY_AMP * Math.sin((now / SWAY_PERIOD_MS) * Math.PI * 2);
-      const ry = BASE_RY + sway + drag.dry;
-      const rx = BASE_RX + drag.drx;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, size, size);
-      // Scale: fit the 132-unit-tall logo (plus a margin for the
-      // 3D tilt) into ~78% of the canvas.
-      const scale = (size * 0.78) / 132;
-      const cx = size / 2;
-      const cy = size / 2;
-      const drawn: { z: number; pts: [number, number][]; b: number }[] = [];
-      for (const face of faces) {
-        const rv = face.verts.map((v) => rotX(rotY(v, ry), rx));
-        const n = faceNormal(rv[0], rv[1], rv[2]);
-        if (n[2] <= -0.02) continue; // back-facing
-        const b = shade(n);
-        const z = rv.reduce((s, v) => s + v[2], 0) / rv.length;
-        const pts = rv.map(
-          ([x, y]) => [cx + x * scale, cy + y * scale] as [number, number],
-        );
-        drawn.push({ z, pts, b });
-      }
-      drawn.sort((a, b) => a.z - b.z); // farthest first
-      for (const f of drawn) {
-        const [r, g, bl] = CYAN;
-        ctx.fillStyle = `rgb(${Math.round(r * f.b)}, ${Math.round(g * f.b)}, ${Math.round(bl * f.b)})`;
-        ctx.beginPath();
-        ctx.moveTo(f.pts[0][0], f.pts[0][1]);
-        for (let i = 1; i < f.pts.length; i++) {
-          ctx.lineTo(f.pts[i][0], f.pts[i][1]);
-        }
-        ctx.closePath();
-        ctx.fill();
-      }
-      raf = requestAnimationFrame(draw);
+      group.rotation.y = BASE_RY + sway + drag.dry;
+      group.rotation.x = BASE_RX + drag.drx;
+      renderer.render(scene, camera);
+      raf = requestAnimationFrame(animate);
     };
-    raf = requestAnimationFrame(draw);
+    raf = requestAnimationFrame(animate);
 
+    const canvas = renderer.domElement;
     const onPointerDown = (e: PointerEvent) => {
       dragRef.current.dragging = true;
       dragRef.current.lastX = e.clientX;
@@ -208,7 +181,6 @@ export default function Logo3D() {
       drag.lastY = e.clientY;
       drag.dry += dx * 0.005;
       drag.drx += dy * 0.005;
-      // Keep the vertical tilt in a sane range.
       drag.drx = Math.max(-0.6, Math.min(0.6, drag.drx));
     };
     const onPointerUp = () => {
@@ -226,14 +198,17 @@ export default function Logo3D() {
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
+      group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+      });
+      material.dispose();
+      scene.environment?.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentElement === mount) {
+        mount.removeChild(renderer.domElement);
+      }
     };
   }, []);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className="touch-none select-none"
-      aria-label="Orion logo in 3D"
-    />
-  );
+  return <div ref={mountRef} className="touch-none select-none" aria-label="Orion logo in 3D" />;
 }
