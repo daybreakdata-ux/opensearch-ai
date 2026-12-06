@@ -6,7 +6,10 @@ import ParticleGlobe from './ParticleGlobe';
 import SolidGlobe from './SolidGlobe';
 import Constellation from './Constellation';
 import NeuralNetwork from './NeuralNetwork';
-import Logo3D from './Logo3D';
+import dynamic from 'next/dynamic';
+// Logo3D uses Three.js (WebGL) — client-only, so it is loaded with
+// ssr: false and never runs during server rendering.
+const Logo3D = dynamic(() => import('./Logo3D'), { ssr: false });
 import { useTheme } from '../theme';
 
 // ── /test — animation sandbox (NOT linked anywhere) ─────────────────
