@@ -88,10 +88,12 @@ export default function ShoppingCard({ data }: { data: ShoppingResult }) {
 
 			{/* Footer: prices are snapshots, and the credit. */}
 			<div className="px-2 pb-1 pt-0.5 text-center text-xs text-neutral-400 dark:text-neutral-400">
-				Prices are snapshots from Google Shopping — check the
-				store for live stock and the final price
+				Prices are snapshots
+				{data.engine === "walmart" ? " from Walmart" : " from Google Shopping"} — check
+				the store for live stock and the final price
 				<br />
-				Product results: SerpApi (Google Shopping)
+				Product results: SerpApi (
+				{data.engine === "walmart" ? "Walmart" : "Google Shopping"})
 			</div>
 		</div>
 	);
