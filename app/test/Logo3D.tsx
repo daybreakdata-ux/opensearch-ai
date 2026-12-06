@@ -5,28 +5,34 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ── Logo3D — the Orion logo as a real 3D element (test page only) ───
-// Justin's 2026-12-06 request: build the three-bar Orion mark as a
-// real 3D element so he can decide whether it replaces the globe on
-// the home page — and make it look as good as the AI render (glossy
-// cyan bars, beveled edges, soft reflections). The first canvas
-// version was flat-shaded and the bars merged into one blob, so this
-// is a proper Three.js scene: the exact SVG polygons extruded with
-// rounded bevels, a glossy clearcoat material, and a studio
-// environment for reflections.
+// Justin's 2026-12-06 requests, in order:
+//  1. Build it as a real 3D element, viewed from the LEFT (the AI
+//     render was viewed from the right; the extrusion faces the
+//     opposite way here).
+//  2. It must look as good as the AI render — glossy cyan bars,
+//     beveled edges, soft shadows and dramatic lighting.
+//  3. (2026-12-06 18:45 EST) It must ROTATE FULLY, the perspective
+//     must be from the LEFT not the right when looking at it head
+//     on, and the shadows/lighting from the photo must be there.
 //
-// Viewed from the LEFT — the extrusion faces the opposite way from
-// the image render (which was viewed from the right). The logo group
-// is rotated +30deg around Y (verified with a Python replica of the
-// projection: +30deg shows the extrusion on the left side of each
-// bar) and sways gently around it (22-38deg) so it stays
-// left-facing. Drag to rotate freely; the drag offset eases back to
-// the sway when released.
+// So this is a proper Three.js scene: the exact SVG polygons
+// extruded with rounded bevels, a glossy clearcoat material, a
+// studio environment for reflections, a shadow-casting key light
+// with a ground shadow plane, a cyan rim light, and a soft glow
+// behind the logo — the photo's look, live.
+//
+// View: the group starts at -30deg around Y. Justin confirmed the
+// earlier +30deg build read as the RIGHT view, so the sign is
+// flipped — -30deg is the LEFT view (extrusion on the left side of
+// each bar). The logo then slowly turntables a full 360deg, so it
+// rotates fully; dragging pauses the spin, rotates it freely, and
+// it stays where he leaves it (no snap-back). The spin resumes
+// 1.5 s after he lets go.
 //
 // Extrusion is SHALLOW (6 units + 2-unit bevels = 10 total): the
 // bars are only 14-15 units apart, so a deep extrusion fills the
 // gaps when the logo turns and the three bars merge into one blob
-// (Justin's 2026-12-06 "No good"). At 10 the gap stays open across
-// the whole sway.
+// (Justin's 2026-12-06 "No good"). At 10 the gap stays open.
 
 const BARS: [number, number][][] = [
   [[0, 52], [22, 31], [22, 98], [0, 119]],
@@ -42,10 +48,17 @@ const BEVEL_THICKNESS = 2;
 const BEVEL_SIZE = 1.5;
 const BEVEL_SEGMENTS = 3;
 const GROUP_SCALE = 0.045;
-const BASE_RY = (30 * Math.PI) / 180;
+// Left view: -30deg around Y (the earlier +30deg read as the right
+// view, so the sign is flipped).
+const BASE_RY = (-30 * Math.PI) / 180;
 const BASE_RX = (-8 * Math.PI) / 180;
-const SWAY_AMP = (8 * Math.PI) / 180;
-const SWAY_PERIOD_MS = 6000;
+// Full turntable: one revolution in ~15 s.
+const SPIN_SPEED = (Math.PI * 2) / 15;
+// Resume the spin this long after the user lets go.
+const RESUME_DELAY_MS = 1500;
+// The logo is 132 units tall * 0.045 = 5.94, so its bottom edge is
+// at y = -2.97. The shadow plane sits just below it.
+const GROUND_Y = -3.05;
 
 function viewportLogoSize() {
   if (typeof window === 'undefined') return 0;
@@ -55,15 +68,34 @@ function viewportLogoSize() {
   );
 }
 
+function makeGlowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(34, 211, 238, 0.55)');
+  g.addColorStop(0.45, 'rgba(34, 211, 238, 0.18)');
+  g.addColorStop(1, 'rgba(34, 211, 238, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  return tex;
+}
+
 export default function Logo3D() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef({
     dragging: false,
     lastX: 0,
     lastY: 0,
-    dry: 0,
-    drx: 0,
   });
+  // Single source of truth for the rotation: the auto-spin and the
+  // drag both write the same angles, so a drag persists instead of
+  // snapping back.
+  const angleRef = useRef({ y: BASE_RY, x: BASE_RX });
+  const spinRef = useRef({ resumeAt: 0 });
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -71,7 +103,8 @@ export default function Logo3D() {
     let size = viewportLogoSize();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    // Renderer: transparent so the Blobs gradient shows through.
+    // Renderer: transparent so the Blobs gradient shows through,
+    // with soft shadows on.
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
@@ -79,7 +112,9 @@ export default function Logo3D() {
     renderer.setPixelRatio(dpr);
     renderer.setSize(size, size);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.15;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.touchAction = 'none';
 
@@ -94,25 +129,39 @@ export default function Logo3D() {
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Lights: a key light from front-right-top and a soft fill from
-    // the left, plus low ambient so the shadows stay deep.
-    const key = new THREE.DirectionalLight(0xffffff, 2.2);
-    key.position.set(4, 6, 8);
+    // Lighting, matched to the photo: a strong key light from
+    // upper-front-right (casts the shadows), a cyan rim light from
+    // behind-left for edge definition, a soft fill from the front,
+    // and low ambient so the shadows stay deep.
+    const key = new THREE.DirectionalLight(0xffffff, 3.0);
+    key.position.set(5, 8, 6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.left = -6;
+    key.shadow.camera.right = 6;
+    key.shadow.camera.top = 6;
+    key.shadow.camera.bottom = -6;
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 30;
+    key.shadow.bias = -0.0005;
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0x88ccff, 0.7);
-    fill.position.set(-6, 2, 6);
+    const rim = new THREE.DirectionalLight(0x22d3ee, 2.0);
+    rim.position.set(-6, 3, -5);
+    scene.add(rim);
+    const fill = new THREE.DirectionalLight(0x88ccff, 0.6);
+    fill.position.set(-4, 0, 8);
     scene.add(fill);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.2));
 
     // The logo: one extruded, beveled mesh per bar, in a group.
     const group = new THREE.Group();
     const material = new THREE.MeshPhysicalMaterial({
       color: CYAN,
-      metalness: 0.1,
-      roughness: 0.18,
+      metalness: 0.15,
+      roughness: 0.15,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.12,
-      envMapIntensity: 1.0,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: 1.2,
     });
     for (const bar of BARS) {
       const shape = new THREE.Shape();
@@ -135,10 +184,41 @@ export default function Logo3D() {
       // Centre the extrusion on z=0 so the group rotates cleanly.
       geo.translate(0, 0, -(DEPTH / 2 + BEVEL_THICKNESS));
       const mesh = new THREE.Mesh(geo, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       group.add(mesh);
     }
     group.scale.setScalar(GROUP_SCALE);
     scene.add(group);
+
+    // Ground shadow plane: invisible except for the shadows it
+    // catches, so the Blobs background shows through.
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(20, 20),
+      new THREE.ShadowMaterial({ opacity: 0.45 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = GROUND_Y;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Soft cyan glow behind the logo, like the photo's halo.
+    const glowTex = makeGlowTexture();
+    let glow: THREE.Mesh | null = null;
+    if (glowTex) {
+      glow = new THREE.Mesh(
+        new THREE.PlaneGeometry(11, 11),
+        new THREE.MeshBasicMaterial({
+          map: glowTex,
+          transparent: true,
+          opacity: 0.35,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      glow.position.z = -2.5;
+      scene.add(glow);
+    }
 
     const resize = () => {
       size = viewportLogoSize();
@@ -149,17 +229,20 @@ export default function Logo3D() {
     window.addEventListener('resize', resize);
 
     let raf = 0;
+    let prevNow = 0;
     const animate = (now: number) => {
+      const dt = prevNow ? Math.min((now - prevNow) / 1000, 0.05) : 0;
+      prevNow = now;
       const drag = dragRef.current;
-      if (!drag.dragging) {
-        drag.dry *= 0.92;
-        drag.drx *= 0.92;
-        if (Math.abs(drag.dry) < 0.0005) drag.dry = 0;
-        if (Math.abs(drag.drx) < 0.0005) drag.drx = 0;
+      const spin = spinRef.current;
+      const angle = angleRef.current;
+      // Full turntable: spin whenever the user is not dragging and
+      // the resume delay after a drag has passed.
+      if (!drag.dragging && now >= spin.resumeAt) {
+        angle.y += SPIN_SPEED * dt;
       }
-      const sway = SWAY_AMP * Math.sin((now / SWAY_PERIOD_MS) * Math.PI * 2);
-      group.rotation.y = BASE_RY + sway + drag.dry;
-      group.rotation.x = BASE_RX + drag.drx;
+      group.rotation.y = angle.y;
+      group.rotation.x = angle.x;
       renderer.render(scene, camera);
       raf = requestAnimationFrame(animate);
     };
@@ -179,12 +262,14 @@ export default function Logo3D() {
       const dy = e.clientY - drag.lastY;
       drag.lastX = e.clientX;
       drag.lastY = e.clientY;
-      drag.dry += dx * 0.005;
-      drag.drx += dy * 0.005;
-      drag.drx = Math.max(-0.6, Math.min(0.6, drag.drx));
+      const angle = angleRef.current;
+      angle.y += dx * 0.008;
+      angle.x += dy * 0.005;
+      angle.x = Math.max(-0.6, Math.min(0.6, angle.x));
     };
     const onPointerUp = () => {
       dragRef.current.dragging = false;
+      spinRef.current.resumeAt = performance.now() + RESUME_DELAY_MS;
     };
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
@@ -202,6 +287,13 @@ export default function Logo3D() {
         if (obj instanceof THREE.Mesh) obj.geometry.dispose();
       });
       material.dispose();
+      ground.geometry.dispose();
+      (ground.material as THREE.Material).dispose();
+      if (glow) {
+        glow.geometry.dispose();
+        (glow.material as THREE.Material).dispose();
+      }
+      glowTex?.dispose();
       scene.environment?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentElement === mount) {
