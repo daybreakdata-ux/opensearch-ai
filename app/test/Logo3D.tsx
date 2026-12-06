@@ -112,7 +112,7 @@ export default function Logo3D() {
     renderer.setPixelRatio(dpr);
     renderer.setSize(size, size);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
@@ -129,11 +129,19 @@ export default function Logo3D() {
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Lighting, matched to the photo: a strong key light from
+    // Lighting, matched to the photo: a key light from
     // upper-front-right (casts the shadows), a cyan rim light from
     // behind-left for edge definition, a soft fill from the front,
     // and low ambient so the shadows stay deep.
-    const key = new THREE.DirectionalLight(0xffffff, 3.0);
+    // Intensities are deliberately LOW: the logo cyan (#22D3EE) is
+    // already bright, and a strong white key (3.0) + a strong
+    // environment (1.2) blew the faces out to pure white on
+    // Justin's phone (2026-12-06 18:55 EST: "looks nothing like
+    // the photo"). The total light on the front face must stay
+    // near 1.0 or the red channel catches up to green/blue and
+    // the cyan clips to white. The photo's bars are SATURATED
+    // cyan — bright, but the colour holds.
+    const key = new THREE.DirectionalLight(0xffffff, 1.2);
     key.position.set(5, 8, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -145,13 +153,13 @@ export default function Logo3D() {
     key.shadow.camera.far = 30;
     key.shadow.bias = -0.0005;
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x22d3ee, 2.0);
+    const rim = new THREE.DirectionalLight(0x22d3ee, 1.2);
     rim.position.set(-6, 3, -5);
     scene.add(rim);
-    const fill = new THREE.DirectionalLight(0x88ccff, 0.6);
+    const fill = new THREE.DirectionalLight(0x88ccff, 0.3);
     fill.position.set(-4, 0, 8);
     scene.add(fill);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.2));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.12));
 
     // The logo: one extruded, beveled mesh per bar, in a group.
     const group = new THREE.Group();
@@ -161,7 +169,9 @@ export default function Logo3D() {
       roughness: 0.15,
       clearcoat: 1.0,
       clearcoatRoughness: 0.1,
-      envMapIntensity: 1.2,
+      // Kept low for the same reason as the lights: a strong
+      // environment wash washes the cyan out to white.
+      envMapIntensity: 0.5,
     });
     for (const bar of BARS) {
       const shape = new THREE.Shape();
