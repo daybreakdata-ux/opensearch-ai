@@ -32,7 +32,13 @@ const BARS: [number, number][][] = [
   [[73, 35], [93, 52], [93, 91], [73, 108]],
 ];
 const CYAN: [number, number, number] = [34, 211, 238];
-const DEPTH = 20;
+// Shallow extrusion: the bars are only 14-15 units apart, so a
+// deep extrusion fills the gaps when the logo turns and the three
+// bars merge into one blob (Justin's 2026-12-06 "No good" — his
+// phone showed a single merged mass). At depth 10 the gap stays
+// open across the whole sway (22-38deg), verified with a Python
+// replica of this exact math before rebuilding.
+const DEPTH = 10;
 const CX = 46.5;
 const CY = 66;
 // Light from front-right-top, so the front faces stay bright cyan
