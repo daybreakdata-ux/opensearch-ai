@@ -124,7 +124,7 @@ export default function Logo3D() {
     });
     renderer.setPixelRatio(dpr);
     renderer.setSize(size, size);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -149,6 +149,10 @@ export default function Logo3D() {
     // the faces as a deeper teal (~#0E9BB0) rather than bright
     // #22D3EE — the front face only catches ~43% of the key
     // (NdotL), so the key goes to 2.2 to land the faces on the
+    // bright cyan. The follow-up check (19:33 EST) STILL read teal
+    // (#008AA1) — the ACES tone mapping was darkening/desaturating
+    // the cyan. Switched to NeutralToneMapping, which preserves hue
+    // and saturation, so the same light now lands the faces on the
     // bright cyan. Fill/ambient drop a touch so the shadows stay
     // dark and the extra key doesn't wash the faces to white.
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
