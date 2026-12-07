@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ── Logo3D — the Orion logo as a real 3D element (test page only) ───
 // Justin's 2026-12-06 requests, in order:
@@ -123,11 +122,14 @@ export default function Logo3D() {
     camera.position.set(0, 0, 14);
     camera.lookAt(0, 0, 0);
 
-    // Studio environment for reflections — this is what makes the
-    // clearcoat read as glossy instead of flat.
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // No studio environment: the RoomEnvironment was the main
+    // washout. Even at envMapIntensity 0.5 its bright studio
+    // reflections, bounced through the clearcoat, still blew the
+    // faces to white on the live page (verified by a browser
+    // check 2026-12-06 19:01 EST — bars white, while the cyan
+    // "Logo 3D" button and the background glow stayed saturated).
+    // The gloss now comes only from the directional lights, so the
+    // cyan diffuse holds.
 
     // Lighting, matched to the photo: a key light from
     // upper-front-right (casts the shadows), a cyan rim light from
@@ -167,11 +169,15 @@ export default function Logo3D() {
       color: CYAN,
       metalness: 0.15,
       roughness: 0.15,
-      clearcoat: 1.0,
+      // Cut from 1.0: a full clearcoat over a bright environment
+      // was a white specular sheet across the whole face. At 0.5
+      // the gloss sits on the bevels/edges, like the photo, and
+      // the cyan face shows through.
+      clearcoat: 0.5,
       clearcoatRoughness: 0.1,
       // Kept low for the same reason as the lights: a strong
       // environment wash washes the cyan out to white.
-      envMapIntensity: 0.5,
+      envMapIntensity: 0.0,
     });
     for (const bar of BARS) {
       const shape = new THREE.Shape();
@@ -304,7 +310,6 @@ export default function Logo3D() {
         (glow.material as THREE.Material).dispose();
       }
       glowTex?.dispose();
-      scene.environment?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentElement === mount) {
         mount.removeChild(renderer.domElement);
