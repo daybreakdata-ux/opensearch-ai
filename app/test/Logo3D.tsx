@@ -167,8 +167,6 @@ export default function Logo3D() {
     // on the bright cyan without clipping them to white.
     // Fill/ambient stay low so the shadows stay dark.
     const key = new THREE.DirectionalLight(0xffffff, 2.6);
-    // stay low so the shadows stay dark.
-    const key = new THREE.DirectionalLight(0xffffff, 3.0);
     key.position.set(5, 8, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
