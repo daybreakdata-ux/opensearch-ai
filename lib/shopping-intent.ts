@@ -34,12 +34,21 @@ const STORE_RE =
 
 // Vetoes the shopping route even when a buy/store signal is present:
 // store info (belongs to the store card / normal search), grocery
-// runs, garage/yard sales, and sales-tax questions.
+// runs, garage/yard sales, sales-tax questions, and net-worth
+// questions. Net worth is the 2026-12-06 Warren Buffett fix: "How
+// much was Warren Buffett worth" contains "how much" (a BUY_RE
+// signal), so it routed to the shopping card and showed eBay
+// autograph listings instead of answering his net worth. A
+// "worth" question is about a person's (or a thing's) value, not a
+// product to buy — it belongs to normal search.
 const SHOPPING_EXCLUSIONS: RegExp[] = [
 	/\b(hours|hour|open|closed|close|near me|nearby|location|locations|address|phone|directions|jobs|career|careers|returns|return policy|red card|credit card|gift card|rewards|coupons|prime|membership)\b/i,
 	/\b(grocery|groceries)\b/i,
 	/\b(garage sale|yard sale)\b/i,
 	/\bsales tax\b/i,
+	/\bnet worth\b/i,
+	/\bhow much (is|was|were)\b.*\bworth\b/i,
+	/\bwhat(?:'s| is)\b.*\bworth\b/i,
 ];
 
 // Currency words that veto the route ("how much does a euro cost"
