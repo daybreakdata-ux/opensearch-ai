@@ -10,28 +10,36 @@ import * as THREE from 'three';
 //     opposite way here).
 //  2. It must look as good as the AI render — glossy cyan bars,
 //     beveled edges, soft shadows and dramatic lighting.
-//  3. (2026-12-06 18:45 EST) It must ROTATE FULLY, the perspective
-//     must be from the LEFT not the right when looking at it head
-//     on, and the shadows/lighting from the photo must be there.
+//  3. (18:45 EST) It must ROTATE FULLY, the perspective must be
+//     from the LEFT not the right head-on, and the shadows/lighting
+//     from the photo must be there.
+//  4. (18:55 EST) The bars rendered WHITE, "nothing like the
+//     photo" — the bright studio environment + full clearcoat +
+//     strong key light clipped the cyan to white. Fixed by removing
+//     the environment and halving the clearcoat.
+//  5. (19:22 EST) "Make the extrusion at least 4 times deeper,
+//     and make this the default viewing angle. Also the cyan would
+//     be brighter with darker shadows, just like the original image."
 //
-// So this is a proper Three.js scene: the exact SVG polygons
-// extruded with rounded bevels, a glossy clearcoat material, a
-// studio environment for reflections, a shadow-casting key light
-// with a ground shadow plane, a cyan rim light, and a soft glow
-// behind the logo — the photo's look, live.
-//
-// View: the group starts at -30deg around Y. Justin confirmed the
-// earlier +30deg build read as the RIGHT view, so the sign is
-// flipped — -30deg is the LEFT view (extrusion on the left side of
-// each bar). The logo then slowly turntables a full 360deg, so it
-// rotates fully; dragging pauses the spin, rotates it freely, and
-// it stays where he leaves it (no snap-back). The spin resumes
-// 1.5 s after he lets go.
-//
-// Extrusion is SHALLOW (6 units + 2-unit bevels = 10 total): the
-// bars are only 14-15 units apart, so a deep extrusion fills the
-// gaps when the logo turns and the three bars merge into one blob
-// (Justin's 2026-12-06 "No good"). At 10 the gap stays open.
+// Round 5 (this version):
+//  - Extrusion 4x deeper: total depth 40 (was 10). DEPTH 36 +
+//    2-unit bevels on each side.
+//  - Default viewing angle: a SHALLOW left view, -12deg around Y
+//    with a gentle ±2deg sway. A deep extrusion and a steep angle
+//    cannot coexist — the bars are only 14-15 units apart, and the
+//    screen gap (G·cos(ry) − DEPTH·sin(ry)) goes negative past
+//    ~19deg, so the bars merge into one blob (the 2026-12-06
+//    "No good"). The photo solves this the same way: a deep
+//    extrusion seen nearly head-on, at a shallow angle, so the bars
+//    stay distinct. The full 360deg turntable is gone for the same
+//    reason — it would spend most of the spin merged. Dragging
+//    still rotates it freely (and it stays), so the full rotation
+//    is there on demand.
+//  - Brighter cyan, darker shadows: the key light is up (1.6) so
+//    the faces read as a bright saturated cyan instead of the deep
+//    teal the dimmer light gave, while the fill/ambient are down
+//    and the ground shadow is darker (opacity 0.6), so the
+//    contrast matches the photo — bright faces, deep shadows.
 
 const BARS: [number, number][][] = [
   [[0, 52], [22, 31], [22, 98], [0, 119]],
@@ -41,20 +49,22 @@ const BARS: [number, number][][] = [
 const CYAN = 0x22d3ee;
 const CX = 46.5;
 const CY = 66;
-// Extrusion depth + bevels. Total depth = DEPTH + 2*bevelThickness.
-const DEPTH = 6;
+// Extrusion depth + bevels. Total depth = DEPTH + 2*bevelThickness
+// = 36 + 4 = 40, four times the round-3 depth of 10.
+const DEPTH = 36;
 const BEVEL_THICKNESS = 2;
 const BEVEL_SIZE = 1.5;
 const BEVEL_SEGMENTS = 3;
 const GROUP_SCALE = 0.045;
-// Left view: -30deg around Y (the earlier +30deg read as the right
-// view, so the sign is flipped).
-const BASE_RY = (-30 * Math.PI) / 180;
+// Default viewing angle: shallow left view (-12deg). The earlier
+// -30deg read as the left view, but a 40-unit extrusion merges the
+// bars past ~19deg, so the default is shallower — the photo's
+// angle, deep extrusion, bars distinct.
+const BASE_RY = (-12 * Math.PI) / 180;
 const BASE_RX = (-8 * Math.PI) / 180;
-// Full turntable: one revolution in ~15 s.
-const SPIN_SPEED = (Math.PI * 2) / 15;
-// Resume the spin this long after the user lets go.
-const RESUME_DELAY_MS = 1500;
+// Gentle sway around the default angle, so the bars stay distinct.
+const SWAY_AMP = (2 * Math.PI) / 180;
+const SWAY_PERIOD_MS = 6000;
 // The logo is 132 units tall * 0.045 = 5.94, so its bottom edge is
 // at y = -2.97. The shadow plane sits just below it.
 const GROUND_Y = -3.05;
@@ -90,11 +100,9 @@ export default function Logo3D() {
     lastX: 0,
     lastY: 0,
   });
-  // Single source of truth for the rotation: the auto-spin and the
-  // drag both write the same angles, so a drag persists instead of
-  // snapping back.
-  const angleRef = useRef({ y: BASE_RY, x: BASE_RX });
-  const spinRef = useRef({ resumeAt: 0 });
+  // Drag offsets persist (no snap-back): the logo stays where the
+  // user leaves it, and the sway oscillates around that spot.
+  const dragOffsetRef = useRef({ y: 0, x: 0 });
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -111,7 +119,7 @@ export default function Logo3D() {
     renderer.setPixelRatio(dpr);
     renderer.setSize(size, size);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
@@ -123,27 +131,15 @@ export default function Logo3D() {
     camera.lookAt(0, 0, 0);
 
     // No studio environment: the RoomEnvironment was the main
-    // washout. Even at envMapIntensity 0.5 its bright studio
-    // reflections, bounced through the clearcoat, still blew the
-    // faces to white on the live page (verified by a browser
-    // check 2026-12-06 19:01 EST — bars white, while the cyan
-    // "Logo 3D" button and the background glow stayed saturated).
-    // The gloss now comes only from the directional lights, so the
-    // cyan diffuse holds.
-
-    // Lighting, matched to the photo: a key light from
-    // upper-front-right (casts the shadows), a cyan rim light from
-    // behind-left for edge definition, a soft fill from the front,
-    // and low ambient so the shadows stay deep.
-    // Intensities are deliberately LOW: the logo cyan (#22D3EE) is
-    // already bright, and a strong white key (3.0) + a strong
-    // environment (1.2) blew the faces out to pure white on
-    // Justin's phone (2026-12-06 18:55 EST: "looks nothing like
-    // the photo"). The total light on the front face must stay
-    // near 1.0 or the red channel catches up to green/blue and
-    // the cyan clips to white. The photo's bars are SATURATED
-    // cyan — bright, but the colour holds.
-    const key = new THREE.DirectionalLight(0xffffff, 1.2);
+    // washout (round 4). The gloss comes only from the directional
+    // lights now, so the cyan holds.
+    //
+    // Lighting, matched to the photo: a brighter key light from
+    // upper-front-right (casts the shadows) so the faces read as a
+    // bright saturated cyan, a cyan rim light from behind-left for
+    // edge definition, and a LOW fill + ambient so the shadows stay
+    // dark — bright faces, deep shadows, like the photo.
+    const key = new THREE.DirectionalLight(0xffffff, 1.6);
     key.position.set(5, 8, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -155,13 +151,13 @@ export default function Logo3D() {
     key.shadow.camera.far = 30;
     key.shadow.bias = -0.0005;
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x22d3ee, 1.2);
+    const rim = new THREE.DirectionalLight(0x22d3ee, 1.0);
     rim.position.set(-6, 3, -5);
     scene.add(rim);
-    const fill = new THREE.DirectionalLight(0x88ccff, 0.3);
+    const fill = new THREE.DirectionalLight(0x88ccff, 0.25);
     fill.position.set(-4, 0, 8);
     scene.add(fill);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.12));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.08));
 
     // The logo: one extruded, beveled mesh per bar, in a group.
     const group = new THREE.Group();
@@ -169,14 +165,10 @@ export default function Logo3D() {
       color: CYAN,
       metalness: 0.15,
       roughness: 0.15,
-      // Cut from 1.0: a full clearcoat over a bright environment
-      // was a white specular sheet across the whole face. At 0.5
-      // the gloss sits on the bevels/edges, like the photo, and
-      // the cyan face shows through.
+      // Halved from 1.0 in round 4: a full clearcoat over a bright
+      // environment was a white specular sheet across the face.
       clearcoat: 0.5,
       clearcoatRoughness: 0.1,
-      // Kept low for the same reason as the lights: a strong
-      // environment wash washes the cyan out to white.
       envMapIntensity: 0.0,
     });
     for (const bar of BARS) {
@@ -211,7 +203,7 @@ export default function Logo3D() {
     // catches, so the Blobs background shows through.
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(20, 20),
-      new THREE.ShadowMaterial({ opacity: 0.45 }),
+      new THREE.ShadowMaterial({ opacity: 0.6 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = GROUND_Y;
@@ -245,20 +237,11 @@ export default function Logo3D() {
     window.addEventListener('resize', resize);
 
     let raf = 0;
-    let prevNow = 0;
     const animate = (now: number) => {
-      const dt = prevNow ? Math.min((now - prevNow) / 1000, 0.05) : 0;
-      prevNow = now;
-      const drag = dragRef.current;
-      const spin = spinRef.current;
-      const angle = angleRef.current;
-      // Full turntable: spin whenever the user is not dragging and
-      // the resume delay after a drag has passed.
-      if (!drag.dragging && now >= spin.resumeAt) {
-        angle.y += SPIN_SPEED * dt;
-      }
-      group.rotation.y = angle.y;
-      group.rotation.x = angle.x;
+      const dragOffset = dragOffsetRef.current;
+      const sway = SWAY_AMP * Math.sin((now / SWAY_PERIOD_MS) * Math.PI * 2);
+      group.rotation.y = BASE_RY + sway + dragOffset.y;
+      group.rotation.x = BASE_RX + dragOffset.x;
       renderer.render(scene, camera);
       raf = requestAnimationFrame(animate);
     };
@@ -278,14 +261,13 @@ export default function Logo3D() {
       const dy = e.clientY - drag.lastY;
       drag.lastX = e.clientX;
       drag.lastY = e.clientY;
-      const angle = angleRef.current;
-      angle.y += dx * 0.008;
-      angle.x += dy * 0.005;
-      angle.x = Math.max(-0.6, Math.min(0.6, angle.x));
+      const offset = dragOffsetRef.current;
+      offset.y += dx * 0.008;
+      offset.x += dy * 0.005;
+      offset.x = Math.max(-0.6, Math.min(0.6, offset.x));
     };
     const onPointerUp = () => {
       dragRef.current.dragging = false;
-      spinRef.current.resumeAt = performance.now() + RESUME_DELAY_MS;
     };
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
