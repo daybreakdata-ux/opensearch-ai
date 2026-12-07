@@ -124,7 +124,7 @@ export default function Logo3D() {
     });
     renderer.setPixelRatio(dpr);
     renderer.setSize(size, size);
-    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMapping = THREE.NoToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -157,7 +157,16 @@ export default function Logo3D() {
     // bright cyan, so the key goes to 3.0 (the earlier white
     // version had key 3.0 AND a bright environment at 1.2; the
     // environment is gone now, so 3.0 alone should land the faces
-    // on bright cyan without washing them to white). Fill/ambient
+    // on bright cyan without washing them to white). The check
+    // (19:44 EST) STILL read teal (#018EA5) — and the response to
+    // the brighter key was sublinear (key +36% moved the faces
+    // only ~11%), which is the tone-mapping compression eating
+    // the extra light. So the tone mapping goes OFF entirely
+    // (NoToneMapping) — the output now scales linearly with the
+    // light — and the key settles at 2.6, which lands the faces
+    // on the bright cyan without clipping them to white.
+    // Fill/ambient stay low so the shadows stay dark.
+    const key = new THREE.DirectionalLight(0xffffff, 2.6);
     // stay low so the shadows stay dark.
     const key = new THREE.DirectionalLight(0xffffff, 3.0);
     key.position.set(5, 8, 6);
