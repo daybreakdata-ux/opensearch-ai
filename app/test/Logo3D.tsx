@@ -56,22 +56,23 @@ const BEVEL_THICKNESS = 2;
 const BEVEL_SIZE = 1.5;
 const BEVEL_SEGMENTS = 3;
 const GROUP_SCALE = 0.045;
-// Default viewing angle: shallow left view (-13deg). The earlier
-// -30deg read as the left view, but a 40-unit extrusion merges the
-// bars past ~17deg, so the default is shallower — the photo's
-// angle, deep extrusion, bars distinct. Justin (2026-12-06
-// 19:58 EST): "Make it auto rotate slowly." A full 360deg spin is
-// NOT possible with this extrusion — the bars merge into a blob
-// past ~17deg — so the auto-rotation is a slow sweep back and
-// forth on the left side instead: it rotates on its own, stays on
-// the left view he wants, and the bars stay distinct. Center
-// -13deg, ±2deg (range -15deg to -11deg, gap stays open), one
-// full sweep every 20 s.
-const BASE_RY = (-13 * Math.PI) / 180;
-const BASE_RX = (-8 * Math.PI) / 180;
-// Slow auto-rotation: a gentle sweep around the default angle.
-const SWAY_AMP = (2 * Math.PI) / 180;
-const SWAY_PERIOD_MS = 20000;
+// Default viewing angle: the angle from Justin's screenshot
+// (2026-12-06 20:13 EST) — a steeper left view with the top
+// faces showing. He said "I want the default view/perspective to
+// be at this angle." BASE_RY -16deg (steeper than the -13deg
+// before) and BASE_RX -14deg (more downward tilt, so the top
+// faces read like his screenshot). The bars stay distinct here
+// (gap ~3.4 units at -16deg; they merge past ~20deg).
+// Justin (2026-12-06 20:14 EST): "It still isn't rotating."
+// The ±2deg / 20 s sway was too subtle to see. The auto-rotation
+// now sweeps ±3deg around the default (range -19deg to -13deg,
+// gap stays open) on a 10 s cycle — a visible slow rock, still
+// on the left side, bars distinct.
+const BASE_RY = (-16 * Math.PI) / 180;
+const BASE_RX = (-14 * Math.PI) / 180;
+// Slow auto-rotation: a visible sweep around the default angle.
+const SWAY_AMP = (3 * Math.PI) / 180;
+const SWAY_PERIOD_MS = 10000;
 // The logo is 132 units tall * 0.045 = 5.94, so its bottom edge is
 // at y = -2.97. The shadow plane sits just below it.
 const GROUND_Y = -3.05;
