@@ -56,14 +56,20 @@ const BEVEL_THICKNESS = 2;
 const BEVEL_SIZE = 1.5;
 const BEVEL_SEGMENTS = 3;
 const GROUP_SCALE = 0.045;
-// Default viewing angle: shallow left view (-12deg). The earlier
+// Default viewing angle: shallow left view (-14deg). The earlier
 // -30deg read as the left view, but a 40-unit extrusion merges the
 // bars past ~19deg, so the default is shallower — the photo's
-// angle, deep extrusion, bars distinct.
-const BASE_RY = (-12 * Math.PI) / 180;
+// angle, deep extrusion, bars distinct. Round 5 shipped at -12deg
+// and the browser check (19:29 EST) said the depth still read as
+// only moderate — the visible side face is DEPTH·sin(ry), so a
+// steeper angle shows more of the 40-unit depth. -14deg shows
+// ~46% of the front-face width as side face (vs ~39% at -12deg);
+// past ~16deg the gap closes. The sway is ±1deg so the gap stays
+// open across it.
+const BASE_RY = (-14 * Math.PI) / 180;
 const BASE_RX = (-8 * Math.PI) / 180;
 // Gentle sway around the default angle, so the bars stay distinct.
-const SWAY_AMP = (2 * Math.PI) / 180;
+const SWAY_AMP = (1 * Math.PI) / 180;
 const SWAY_PERIOD_MS = 6000;
 // The logo is 132 units tall * 0.045 = 5.94, so its bottom edge is
 // at y = -2.97. The shadow plane sits just below it.
@@ -119,7 +125,7 @@ export default function Logo3D() {
     renderer.setPixelRatio(dpr);
     renderer.setSize(size, size);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
@@ -138,8 +144,14 @@ export default function Logo3D() {
     // upper-front-right (casts the shadows) so the faces read as a
     // bright saturated cyan, a cyan rim light from behind-left for
     // edge definition, and a LOW fill + ambient so the shadows stay
-    // dark — bright faces, deep shadows, like the photo.
-    const key = new THREE.DirectionalLight(0xffffff, 1.6);
+    // dark — bright faces, deep shadows, like the photo. Round 5
+    // shipped key 1.6 and the browser check (19:29 EST) still read
+    // the faces as a deeper teal (~#0E9BB0) rather than bright
+    // #22D3EE — the front face only catches ~43% of the key
+    // (NdotL), so the key goes to 2.2 to land the faces on the
+    // bright cyan. Fill/ambient drop a touch so the shadows stay
+    // dark and the extra key doesn't wash the faces to white.
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
     key.position.set(5, 8, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -154,10 +166,10 @@ export default function Logo3D() {
     const rim = new THREE.DirectionalLight(0x22d3ee, 1.0);
     rim.position.set(-6, 3, -5);
     scene.add(rim);
-    const fill = new THREE.DirectionalLight(0x88ccff, 0.25);
+    const fill = new THREE.DirectionalLight(0x88ccff, 0.2);
     fill.position.set(-4, 0, 8);
     scene.add(fill);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.08));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.06));
 
     // The logo: one extruded, beveled mesh per bar, in a group.
     const group = new THREE.Group();
