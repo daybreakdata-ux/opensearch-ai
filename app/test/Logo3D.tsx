@@ -59,20 +59,25 @@ const GROUP_SCALE = 0.045;
 // Default viewing angle: the angle from Justin's screenshot
 // (2026-12-06 20:13 EST) — a steeper left view with the top
 // faces showing. He said "I want the default view/perspective to
-// be at this angle." BASE_RY -16deg (steeper than the -13deg
-// before) and BASE_RX -14deg (more downward tilt, so the top
-// faces read like his screenshot). The bars stay distinct here
-// (gap ~3.4 units at -16deg; they merge past ~20deg).
-// Justin (2026-12-06 20:14 EST): "It still isn't rotating."
-// The ±2deg / 20 s sway was too subtle to see. The auto-rotation
-// now sweeps ±3deg around the default (range -19deg to -13deg,
-// gap stays open) on a 10 s cycle — a visible slow rock, still
-// on the left side, bars distinct.
+// be at this angle." BASE_RY -16deg (steeper left view) and
+// BASE_RX +16deg — TOP-DOWN, the top tips toward the camera so
+// the top faces read. Justin (2026-12-06 21:11 EST): "That's the
+// exact opposite view. The current view is from the bottom up and
+// the view I asked for is from the top down." The -14deg RX I
+// shipped was bottom-up (negative RX tips the bottom toward the
+// camera); the sign was backwards, so it flips to +16deg. The
+// bars stay distinct here (gap ~3.4 units at -16deg; they merge
+// past ~20deg).
+// Justin (2026-12-06 21:11 EST): "And it still wasn't spinning."
+// The ±3deg / 10 s sweep was still too subtle. The auto-rotation
+// now sweeps ±4deg around the default (range -20deg to -12deg,
+// gap stays open) on a 6 s cycle — a clearly visible slow rock,
+// still on the left side, bars distinct.
 const BASE_RY = (-16 * Math.PI) / 180;
-const BASE_RX = (-14 * Math.PI) / 180;
+const BASE_RX = (16 * Math.PI) / 180;
 // Slow auto-rotation: a visible sweep around the default angle.
-const SWAY_AMP = (3 * Math.PI) / 180;
-const SWAY_PERIOD_MS = 10000;
+const SWAY_AMP = (4 * Math.PI) / 180;
+const SWAY_PERIOD_MS = 6000;
 // The logo is 132 units tall * 0.045 = 5.94, so its bottom edge is
 // at y = -2.97. The shadow plane sits just below it.
 const GROUND_Y = -3.05;
