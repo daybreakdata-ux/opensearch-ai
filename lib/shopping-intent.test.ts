@@ -78,6 +78,17 @@ const CASES: [string, boolean][] = [
 	// Must NOT route — currency questions.
 	["how much does a euro cost", false],
 	["how much does a yen cost", false],
+	// Must NOT route — net-worth questions (2026-12-06 Warren
+	// Buffett fix: "how much was Warren Buffett worth" routed to
+	// shopping on the "how much" signal and showed eBay autograph
+	// listings instead of his net worth).
+	["How much was Warren Buffett worth", false],
+	["how much is Warren Buffett worth", false],
+	["how much is Elon Musk worth", false],
+	["Warren Buffett net worth", false],
+	["what is Warren Buffett worth", false],
+	["what's Warren Buffett worth", false],
+	["how much is a Lego set worth", false],
 ];
 
 let failures = 0;
