@@ -56,21 +56,22 @@ const BEVEL_THICKNESS = 2;
 const BEVEL_SIZE = 1.5;
 const BEVEL_SEGMENTS = 3;
 const GROUP_SCALE = 0.045;
-// Default viewing angle: shallow left view (-14deg). The earlier
+// Default viewing angle: shallow left view (-13deg). The earlier
 // -30deg read as the left view, but a 40-unit extrusion merges the
-// bars past ~19deg, so the default is shallower — the photo's
-// angle, deep extrusion, bars distinct. Round 5 shipped at -12deg
-// and the browser check (19:29 EST) said the depth still read as
-// only moderate — the visible side face is DEPTH·sin(ry), so a
-// steeper angle shows more of the 40-unit depth. -14deg shows
-// ~46% of the front-face width as side face (vs ~39% at -12deg);
-// past ~16deg the gap closes. The sway is ±1deg so the gap stays
-// open across it.
-const BASE_RY = (-14 * Math.PI) / 180;
+// bars past ~17deg, so the default is shallower — the photo's
+// angle, deep extrusion, bars distinct. Justin (2026-12-06
+// 19:58 EST): "Make it auto rotate slowly." A full 360deg spin is
+// NOT possible with this extrusion — the bars merge into a blob
+// past ~17deg — so the auto-rotation is a slow sweep back and
+// forth on the left side instead: it rotates on its own, stays on
+// the left view he wants, and the bars stay distinct. Center
+// -13deg, ±2deg (range -15deg to -11deg, gap stays open), one
+// full sweep every 20 s.
+const BASE_RY = (-13 * Math.PI) / 180;
 const BASE_RX = (-8 * Math.PI) / 180;
-// Gentle sway around the default angle, so the bars stay distinct.
-const SWAY_AMP = (1 * Math.PI) / 180;
-const SWAY_PERIOD_MS = 6000;
+// Slow auto-rotation: a gentle sweep around the default angle.
+const SWAY_AMP = (2 * Math.PI) / 180;
+const SWAY_PERIOD_MS = 20000;
 // The logo is 132 units tall * 0.045 = 5.94, so its bottom edge is
 // at y = -2.97. The shadow plane sits just below it.
 const GROUND_Y = -3.05;
