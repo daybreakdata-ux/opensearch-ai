@@ -148,14 +148,18 @@ export default function Logo3D() {
     // shipped key 1.6 and the browser check (19:29 EST) still read
     // the faces as a deeper teal (~#0E9BB0) rather than bright
     // #22D3EE — the front face only catches ~43% of the key
-    // (NdotL), so the key goes to 2.2 to land the faces on the
-    // bright cyan. The follow-up check (19:33 EST) STILL read teal
-    // (#008AA1) — the ACES tone mapping was darkening/desaturating
-    // the cyan. Switched to NeutralToneMapping, which preserves hue
-    // and saturation, so the same light now lands the faces on the
-    // bright cyan. Fill/ambient drop a touch so the shadows stay
-    // dark and the extra key doesn't wash the faces to white.
-    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    // (NdotL), so the key goes to 2.2. The follow-up check
+    // (19:33 EST) STILL read teal (#008AA1) — the ACES tone
+    // mapping was darkening/desaturating the cyan, so it was
+    // switched to NeutralToneMapping. The next check (19:40 EST)
+    // STILL read teal (#017F94) — the tone mapping wasn't the
+    // bottleneck either. The faces are simply under-lit for the
+    // bright cyan, so the key goes to 3.0 (the earlier white
+    // version had key 3.0 AND a bright environment at 1.2; the
+    // environment is gone now, so 3.0 alone should land the faces
+    // on bright cyan without washing them to white). Fill/ambient
+    // stay low so the shadows stay dark.
+    const key = new THREE.DirectionalLight(0xffffff, 3.0);
     key.position.set(5, 8, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
