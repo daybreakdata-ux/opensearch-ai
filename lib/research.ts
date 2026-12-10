@@ -404,6 +404,17 @@ export const parseBrandIdentity = (html: string, baseUrl: string): BrandIdentity
 };
 
 export const fetchBrandIdentity = async (website: string): Promise<BrandIdentity | null> => {
+	// Branding URL is often a deep link that 404s; fall back to root.
+	const direct = await fetchBrandIdentityOnce(website);
+	if (direct && (direct.colors.length || direct.logoUrl)) return direct;
+	try {
+		const root = new URL(website).origin + "/";
+		if (root !== website) return (await fetchBrandIdentityOnce(root)) ?? direct;
+	} catch { /* keep direct */ }
+	return direct;
+};
+
+const fetchBrandIdentityOnce = async (website: string): Promise<BrandIdentity | null> => {
 	let url: URL;
 	try { url = new URL(website); } catch { return null; }
 	if (!/^https?:$/.test(url.protocol) || isPrivateHost(url.hostname) || url.username) return null;
