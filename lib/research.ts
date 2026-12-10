@@ -393,6 +393,13 @@ export const parseBrandIdentity = (html: string, baseUrl: string): BrandIdentity
 			&& !fonts.includes(name) && fonts.length < 4) fonts.push(name);
 	}
 
+	// Prefer same-host logo assets over staging/dev hosts.
+	let baseHost = "";
+	try { baseHost = new URL(baseUrl).hostname; } catch { /* ignore */ }
+	logoCandidates.sort((a, b) => {
+		const rank = (u: string) => { try { return new URL(u).hostname === baseHost ? 0 : 1; } catch { return 1; } };
+		return rank(a) - rank(b);
+	});
 	return {
 		website: baseUrl,
 		colors: colors.slice(0, 6),
