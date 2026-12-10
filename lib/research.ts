@@ -24,6 +24,15 @@ export interface ResearchFact {
 	sourceUrl: string;
 }
 
+export interface BrandIdentity {
+	website: string;
+	colors: string[];
+	logoUrl: string | null;
+	logoCandidates: string[];
+	fonts: string[];
+	themeColor: string | null;
+}
+
 export interface ResearchBrief {
 	summary: string;
 	facts: ResearchFact[];
@@ -33,6 +42,7 @@ export interface ResearchBrief {
 	address: string | null;
 	reviews: string | null;
 	branding: string | null;
+	brand: BrandIdentity | null;
 	conflicts: string[];
 	missing: string[];
 	sources: ResearchSource[];
@@ -256,6 +266,7 @@ export const extractBrief = (
 		address: uniqAddresses[0]?.value ?? null,
 		reviews: uniqReviews[0]?.value ?? null,
 		branding,
+		brand: null,
 		conflicts,
 		missing: [],
 		sources,
@@ -291,6 +302,138 @@ export const extractBrief = (
 	return brief;
 };
 
+// --- Brand identity from the business's own site ---------------------------
+// Snippets never carry colors/logos, so a researched build used to invent
+// a generic palette + logo tile (Moon Fabricating). Fetch the official
+// site HTML (guarded, capped) and extract dominant colors, logo asset
+// URLs, and font cues as binding identity.
+
+const isPrivateHost = (host: string): boolean => {
+	const h = host.toLowerCase();
+	if (h === "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true;
+	const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+	if (m) {
+		const [a, b] = [Number(m[1]), Number(m[2])];
+		return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31)
+			|| (a === 192 && b === 168) || (a === 169 && b === 254);
+	}
+	return h.includes(":"); // IPv6 literal: refuse rather than parse ranges
+};
+
+const normalizeHex = (raw: string): string | null => {
+	let h = raw.replace(/^#/, "").toLowerCase();
+	if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+	if (!/^[0-9a-f]{6}$/.test(h)) return null;
+	return `#${h}`;
+};
+
+const isNeutral = (hex: string): boolean => {
+	const r = parseInt(hex.slice(1, 3), 16);
+	const g = parseInt(hex.slice(3, 5), 16);
+	const b = parseInt(hex.slice(5, 7), 16);
+	return Math.max(r, g, b) - Math.min(r, g, b) < 18;
+};
+
+export const parseBrandIdentity = (html: string, baseUrl: string): BrandIdentity => {
+	const resolve = (u: string): string | null => {
+		try {
+			const abs = new URL(u, baseUrl);
+			return /^https?:$/.test(abs.protocol) && !isPrivateHost(abs.hostname) ? abs.toString() : null;
+		} catch { return null; }
+	};
+	const themeMatch = html.match(/<meta[^>]+name=["']theme-color["'][^>]+content=["']([^"']+)["']/i)
+		|| html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']theme-color["']/i);
+	const themeColor = themeMatch ? normalizeHex(themeMatch[1].trim()) : null;
+
+	const counts = new Map<string, number>();
+	for (const m of Array.from(html.matchAll(/#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g))) {
+		const hex = normalizeHex(m[0]);
+		if (!hex || isNeutral(hex)) continue;
+		counts.set(hex, (counts.get(hex) ?? 0) + 1);
+	}
+	const colors = Array.from(counts.entries())
+		.sort((a, b) => b[1] - a[1])
+		.map(([hex]) => hex)
+		.slice(0, 6);
+	if (themeColor && !isNeutral(themeColor) && !colors.includes(themeColor)) colors.unshift(themeColor);
+
+	const logoCandidates: string[] = [];
+	const pushLogo = (u: string | null) => {
+		if (u && !logoCandidates.includes(u) && logoCandidates.length < 6) logoCandidates.push(u);
+	};
+	// <img> whose src/alt/class/id says logo, then header/nav images.
+	const imgs = Array.from(html.matchAll(/<img\b[^>]*>/gi)).map((m) => m[0]);
+	for (const tag of imgs) {
+		const src = tag.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+		if (src && /logo/i.test(tag)) pushLogo(resolve(src));
+	}
+	const headerHtml = html.match(/<(?:header|nav)\b[\s\S]{0,6000}?<\/(?:header|nav)>/i)?.[0] ?? "";
+	for (const m of Array.from(headerHtml.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi))) {
+		pushLogo(resolve(m[1]));
+	}
+	const ogImage = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1];
+	if (ogImage) pushLogo(resolve(ogImage));
+	for (const m of Array.from(html.matchAll(/<link\b[^>]*rel=["'][^"']*(?:apple-touch-icon|icon)[^"']*["'][^>]*>/gi))) {
+		const href = m[0].match(/\bhref=["']([^"']+)["']/i)?.[1];
+		if (href) pushLogo(resolve(href));
+	}
+
+	const fonts: string[] = [];
+	for (const href of Array.from(html.matchAll(/fonts\.googleapis\.com\/css2?\?[^"']+/gi))) {
+		for (const m of Array.from(href[0].matchAll(/family=([^&]+)/gi))) {
+			for (const fam of decodeURIComponent(m[1]).split("|")) {
+				const name = fam.split(":")[0].replace(/\+/g, " ").trim();
+				if (name && !fonts.includes(name)) fonts.push(name);
+			}
+		}
+	}
+	for (const m of Array.from(html.matchAll(/font-family\s*:\s*([^;}"']+)/gi))) {
+		const name = m[1].split(",")[0].replace(/["']/g, "").trim();
+		if (name && !/^(inherit|initial|sans-serif|serif|monospace|system-ui|-apple-system)$/i.test(name)
+			&& !fonts.includes(name) && fonts.length < 4) fonts.push(name);
+	}
+
+	return {
+		website: baseUrl,
+		colors: colors.slice(0, 6),
+		logoUrl: logoCandidates[0] ?? null,
+		logoCandidates,
+		fonts: fonts.slice(0, 4),
+		themeColor,
+	};
+};
+
+export const fetchBrandIdentity = async (website: string): Promise<BrandIdentity | null> => {
+	let url: URL;
+	try { url = new URL(website); } catch { return null; }
+	if (!/^https?:$/.test(url.protocol) || isPrivateHost(url.hostname) || url.username) return null;
+	try {
+		let current = url.toString();
+		for (let hop = 0; hop < 4; hop++) {
+			const res = await fetch(current, {
+				redirect: "manual",
+				headers: { "User-Agent": "Mozilla/5.0 (compatible; OrionResearch/1.0)", Accept: "text/html" },
+				signal: AbortSignal.timeout(8000),
+			});
+			if ([301, 302, 303, 307, 308].includes(res.status)) {
+				const loc = res.headers.get("location");
+				if (!loc) return null;
+				const next = new URL(loc, current);
+				if (!/^https?:$/.test(next.protocol) || isPrivateHost(next.hostname)) return null;
+				current = next.toString();
+				continue;
+			}
+			if (!res.ok) return null;
+			if (!/text\/html|application\/xhtml/i.test(res.headers.get("content-type") ?? "")) return null;
+			const text = (await res.text()).slice(0, 512_000);
+			return parseBrandIdentity(text, current);
+		}
+		return null;
+	} catch {
+		return null;
+	}
+};
+
 export const runResearch = async (
 	input: ResearchInput,
 ): Promise<{ brief: ResearchBrief; queriesUsed: string[] } | null> => {
@@ -322,5 +465,12 @@ export const runResearch = async (
 		if (!added) break;
 	}
 
-	return { brief: extractBrief(input, sources), queriesUsed };
+	const brief = extractBrief(input, sources);
+	if (brief.branding) {
+		brief.brand = await fetchBrandIdentity(brief.branding);
+		if (!brief.brand || (!brief.brand.colors.length && !brief.brand.logoUrl)) {
+			if (!brief.missing.includes("brand identity")) brief.missing.push("brand identity");
+		}
+	}
+	return { brief, queriesUsed };
 };
