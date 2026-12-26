@@ -25,6 +25,9 @@ import { getAirQuality, getAirQualityByCoords } from "@/lib/air-quality";
 import { isShoppingQuery } from "@/lib/shopping-intent";
 import { getShopping } from "@/lib/shopping";
 import { extractStore } from "@/lib/store";
+import { parsePeopleQuery } from "@/lib/people-intent";
+import { lookupPerson, peopleAnswer } from "@/lib/people";
+import { isApiUrl } from "@/lib/api-source";
 
 
 const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -227,6 +230,78 @@ export const POST = async (request: Request): Promise<Response> => {
 			return new StreamingTextResponse(textStream, {}, streamData);
 		}
 		// Air-quality fetch failed — fall through to the normal search.
+	}
+
+	// Intent router part 5 (Justin's 2026-12-26 request): a
+	// people/contact lookup ("what is earl royce of greentown
+	// Indianas phone number") deep-searches public people-search and
+	// directory sources itself (lib/people.ts) and answers with the
+	// publicly listed number — never a deflection to go check
+	// Whitepages/Spokeo yourself. Deterministic answer, no Gemini
+	// call. Sources ride along in the usual shape so citations and
+	// the Sources list work unchanged. Any failure falls through to
+	// normal search. Follow-ups never re-route.
+	if (!body.data) {
+		const peopleQuery = parsePeopleQuery(body.input);
+		if (peopleQuery) {
+			const people = await lookupPerson(peopleQuery).catch(() => null);
+			if (people) {
+				await incrStat("searches");
+				const results = people.sources.map((s) => {
+					let hostname = "";
+					try {
+						hostname = new URL(s.url).hostname;
+					} catch {
+						// UI falls back gracefully
+					}
+					return {
+						title: s.title,
+						url: s.url,
+						description: s.description,
+						is_source_local: false,
+						is_source_both: false,
+						isApi: isApiUrl(s.url),
+						language: "en",
+						family_friendly: true,
+						type: "search",
+						subtype: "web",
+						profile: {
+							name: hostname,
+							url: s.url,
+							long_name: hostname,
+							img: "",
+						},
+						meta_url: {
+							scheme: "https",
+							netloc: hostname,
+							hostname,
+							favicon: "",
+							path: "",
+						},
+					};
+				});
+				const streamData = new StreamData();
+				streamData.append({
+					type: "sources",
+					query: body.input,
+					results: {
+						query: { original: body.input },
+						mixed: { type: "mixed", main: [], top: [], side: [] },
+						type: "search",
+						web: { type: "web", results, family_friendly: true },
+					},
+				} as unknown as JSONValue);
+				streamData.close();
+				const answerText = peopleAnswer(people);
+				const textStream = new ReadableStream({
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode(answerText));
+						controller.close();
+					},
+				}).pipeThrough(createStreamDataTransformer());
+				return new StreamingTextResponse(textStream, {}, streamData);
+			}
+		}
 	}
 
 	// Intent router part 4 (Justin's 2026-12-06 request): a shopping
