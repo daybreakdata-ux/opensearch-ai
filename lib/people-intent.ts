@@ -8,6 +8,10 @@ export interface PeopleQuery {
 	name: string;
 	place: string | null;
 	kind: "phone" | "contact" | "address";
+	// Everything the question asked for — "phone number and address"
+	// must be answered in both halves, never just one.
+	wantsPhone: boolean;
+	wantsAddress: boolean;
 }
 
 const US_STATES =
@@ -49,6 +53,12 @@ const cleanName = (raw: string): string | null => {
 	const words = n.split(/\s+/).filter(Boolean);
 	if (words.length < 2 || words.length > 4) return null;
 	if (!words.every((w) => /^[a-z][a-z.'-]*$/i.test(w))) return null;
+	if (
+		/\b(how|what|when|where|why|who|much|many|is|are|the|a|an)\b/i.test(
+			words[0],
+		)
+	)
+		return null;
 	// Businesses belong to the store card, not people lookup.
 	if (
 		/\b(walmart|target|amazon|store|shop|restaurant|pizza|bank|hospital|school|church|hotel|motel|pharmacy|clinic|office|company|inc|llc)\b/i.test(
@@ -69,11 +79,15 @@ export function parsePeopleQuery(query: string): PeopleQuery | null {
 	if (/\b(hours|open|near me|directions|weather|price|buy)\b/i.test(q))
 		return null;
 
-	const kind: PeopleQuery["kind"] = /\baddress\b/i.test(q)
-		? "address"
-		: /\bcontact\b/i.test(q) && !/\bphone|number\b/i.test(q)
-			? "contact"
-			: "phone";
+	const wantsAddress = /\baddress\b/i.test(q);
+	const wantsPhone =
+		/\b(phone|cell|telephone|number)\b/i.test(q) || !wantsAddress;
+	const kind: PeopleQuery["kind"] =
+		wantsAddress && !/\b(phone|cell|telephone|number)\b/i.test(q)
+			? "address"
+			: /\bcontact\b/i.test(q) && !/\bphone|number\b/i.test(q)
+				? "contact"
+				: "phone";
 
 	let m: RegExpMatchArray | null;
 
@@ -85,7 +99,7 @@ export function parsePeopleQuery(query: string): PeopleQuery | null {
 	if (m) {
 		const name = cleanName(m[1]);
 		const place = cleanPlace(m[2]);
-		if (name) return { name, place, kind };
+		if (name) return { name, place, kind, wantsPhone, wantsAddress };
 	}
 
 	// "phone number for/of earl royce in greentown indiana"
@@ -95,7 +109,7 @@ export function parsePeopleQuery(query: string): PeopleQuery | null {
 	if (m) {
 		const name = cleanName(m[1]);
 		const place = m[2] ? cleanPlace(m[2]) : null;
-		if (name) return { name, place, kind };
+		if (name) return { name, place, kind, wantsPhone, wantsAddress };
 	}
 
 	// "earl royce's phone number" / "earl royce phone number greentown"
@@ -105,7 +119,7 @@ export function parsePeopleQuery(query: string): PeopleQuery | null {
 	if (m) {
 		const name = cleanName(m[1]);
 		const place = m[2] ? cleanPlace(m[2]) : null;
-		if (name) return { name, place, kind };
+		if (name) return { name, place, kind, wantsPhone, wantsAddress };
 	}
 
 	return null;
