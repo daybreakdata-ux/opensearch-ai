@@ -21,10 +21,20 @@ export interface PhoneCandidate {
 	sourceIndexes: number[]; // indexes into sources[]
 }
 
+export interface AddressCandidate {
+	address: string; // "1119 S Buckeye St, Kokomo, IN 46902"
+	score: number;
+	sourceIndexes: number[];
+}
+
 export interface PeopleResult {
 	name: string;
 	place: string | null;
+	wantsPhone: boolean;
+	wantsAddress: boolean;
 	candidates: PhoneCandidate[];
+	addresses: AddressCandidate[];
+	age: number | null;
 	sources: PeopleSource[];
 	checked: string[]; // directory names actually searched
 	closest: string | null; // corroborated place/relative info when no number
@@ -56,6 +66,78 @@ const PHONE_RE =
 
 const formatNumber = (digits: string) =>
 	`(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+
+const STREET_SUFFIXES: Record<string, string> = {
+	street: "St", st: "St", avenue: "Ave", ave: "Ave", road: "Rd", rd: "Rd",
+	drive: "Dr", dr: "Dr", lane: "Ln", ln: "Ln", court: "Ct", ct: "Ct",
+	boulevard: "Blvd", blvd: "Blvd", place: "Pl", pl: "Pl", way: "Way",
+	trail: "Trl", trl: "Trl", circle: "Cir", cir: "Cir", highway: "Hwy",
+	hwy: "Hwy", parkway: "Pkwy", pkwy: "Pkwy", terrace: "Ter", ter: "Ter",
+	alley: "Aly", aly: "Aly", square: "Sq", sq: "Sq", pike: "Pike",
+	route: "Route", rte: "Route", point: "Pt", pt: "Pt",
+};
+const STATE_ABBR: Record<string, string> = {
+	alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR",
+	california: "CA", colorado: "CO", connecticut: "CT", delaware: "DE",
+	florida: "FL", georgia: "GA", hawaii: "HI", idaho: "ID",
+	illinois: "IL", indiana: "IN", iowa: "IA", kansas: "KS",
+	kentucky: "KY", louisiana: "LA", maine: "ME", maryland: "MD",
+	massachusetts: "MA", michigan: "MI", minnesota: "MN",
+	mississippi: "MS", missouri: "MO", montana: "MT", nebraska: "NE",
+	nevada: "NV", "new hampshire": "NH", "new jersey": "NJ",
+	"new mexico": "NM", "new york": "NY", "north carolina": "NC",
+	"north dakota": "ND", ohio: "OH", oklahoma: "OK", oregon: "OR",
+	pennsylvania: "PA", "rhode island": "RI", "south carolina": "SC",
+	"south dakota": "SD", tennessee: "TN", texas: "TX", utah: "UT",
+	vermont: "VT", virginia: "VA", washington: "WA",
+	"west virginia": "WV", wisconsin: "WI", wyoming: "WY",
+};
+const SUFFIX_RE = Object.keys(STREET_SUFFIXES)
+	.sort((a, b) => b.length - a.length)
+	.join("|");
+const STATE_RE = [
+	...Object.keys(STATE_ABBR).sort((a, b) => b.length - a.length),
+	"[A-Z]{2}",
+].join("|");
+// "1119 S Buckeye Street, Kokomo, IN 46902" / "2839 Heritage Dr Kokomo IN 46901"
+const ADDRESS_RE = new RegExp(
+	`\\b(\\d{1,6})\\s+([A-Za-z0-9.'-]+(?:\\s+[A-Za-z0-9.'-]+){0,4}?\\s+(?:${SUFFIX_RE}))\\.?(?:\\s+\\d{1,4})?(?:\\s+(?:Apt|Apartment|Unit|Ste|Suite|Lot|Trlr|Trailer|#)\\s*[A-Za-z0-9-]+)?\\s*,?\\s+([A-Za-z.'-]+(?:\\s+[A-Za-z.'-]+){0,2}?)\\s*,?\\s+(${STATE_RE})\\b\\.?\\s*(\\d{5}(?:-\\d{4})?)?`,
+	"gi",
+);
+const POBOX_RE = new RegExp(
+	`\\b(P\\.?\\s?O\\.?\\s+Box\\s+\\d{1,6})\\s*,?\\s+([A-Za-z.'-]+(?:\\s+[A-Za-z.'-]+){0,2}?)\\s*,?\\s+(${STATE_RE})\\b\\.?\\s*(\\d{5}(?:-\\d{4})?)?`,
+	"gi",
+);
+
+const titleWord = (w: string) =>
+	/^(n|s|e|w|ne|nw|se|sw)$/i.test(w)
+		? w.toUpperCase()
+		: w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+
+/** Normalize an extracted address; variants of the same address
+ * ("Street" vs "St", ZIP+4 vs ZIP) dedupe to one candidate. */
+function normalizeAddress(
+	street: string,
+	city: string,
+	state: string,
+	zip?: string,
+): { display: string; key: string; city: string } | null {
+	const words = street.trim().replace(/\s+/g, " ").split(" ");
+	const suffix = STREET_SUFFIXES[words[words.length - 1].toLowerCase().replace(/\.$/, "")];
+	if (suffix) words[words.length - 1] = suffix;
+	const streetNorm = words.map(titleWord).join(" ");
+	const cityNorm = city.trim().replace(/\s+/g, " ").split(" ").map(titleWord).join(" ");
+	if (!cityNorm || cityNorm.length < 2) return null;
+	const stateNorm =
+		STATE_ABBR[state.toLowerCase()] ?? state.toUpperCase();
+	const zip5 = zip ? zip.slice(0, 5) : "";
+	const display = `${streetNorm}, ${cityNorm}, ${stateNorm}${zip5 ? " " + zip5 : ""}`;
+	return {
+		display,
+		key: display.toLowerCase().replace(/\b(st|ave|rd|dr|ln|ct|blvd|pl|trl|cir|hwy|pkwy|ter|aly|sq|pt)\b/g, (m) => m),
+		city: cityNorm.toLowerCase(),
+	};
+}
 
 interface RawResult {
 	title: string;
@@ -142,6 +224,7 @@ export async function lookupPerson(
 			.join(" OR ")}`,
 		`"${pq.name.split(" ").reverse().join(", ")}" ${placePart}`,
 		`"${pq.name}" ${placePart} relatives address`,
+		`"${pq.name}" ${placePart} "current address" OR "address history" OR "lives at"`,
 	];
 	const batches = await Promise.all(queries.map(tavily));
 	const seen = new Set<string>();
@@ -226,11 +309,76 @@ export async function lookupPerson(
 			acc.set(digits, a);
 		}
 	};
+	// Score candidate street addresses the same way: name/city
+	// corroboration across distinct domains, relatives excluded.
+	interface AddrAcc {
+		display: string;
+		score: number;
+		domains: Set<string>;
+		urls: Set<string>;
+	}
+	const addrAcc = new Map<string, AddrAcc>();
+	let age: number | null = null;
+	const considerAddresses = (text: string, url: string) => {
+		const lower = text.toLowerCase();
+		if (age === null) {
+			const am = lower.match(new RegExp(`${nameLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^.]{0,80}?\\bage\\s*:?\\s*(\\d{2})\\b`));
+			if (am) age = Number(am[1]);
+		}
+		const hits: { street: string; city: string; state: string; zip?: string; index: number }[] = [];
+		for (const m of Array.from(text.matchAll(ADDRESS_RE)))
+			hits.push({ street: `${m[1]} ${m[2]}`, city: m[3], state: m[4], zip: m[5], index: m.index ?? 0 });
+		for (const m of Array.from(text.matchAll(POBOX_RE)))
+			hits.push({ street: m[1].replace(/\s+/g, " "), city: m[2], state: m[3], zip: m[4], index: m.index ?? 0 });
+		for (const hit of hits) {
+			const norm = normalizeAddress(hit.street, hit.city, hit.state, hit.zip);
+			if (!norm) continue;
+			const window = lower.slice(Math.max(0, hit.index - 400), hit.index + 400);
+			let score = 0;
+			if (window.includes(nameLower)) score += 4;
+			else if (window.includes(lastName)) score += 1;
+			else continue; // address with no name nearby is not evidence
+			if (cityWord && norm.city === cityWord) score += 3;
+			else if (cityWord && window.includes(cityWord)) score += 1;
+			else if (cityWord) score -= 2; // different town than asked
+			if (stateWord && window.includes(stateWord)) score += 1;
+			if (PEOPLE_DOMAINS.some((d) => domainOf(url).endsWith(d.domain)))
+				score += 2;
+			const before = lower.slice(Math.max(0, hit.index - 160), hit.index);
+			if (/current address|lives at|resides|home address|mailing address/.test(before))
+				score += 2;
+			if (/address history|previously lived|used to live|former address/.test(before))
+				score -= 1;
+			// A relative's address, not theirs.
+			const owner = window.match(/belongs to ([a-z]+ [a-z]+)/);
+			if (owner && owner[1] !== nameLower) continue;
+			if (score <= 2) continue;
+			const a = addrAcc.get(norm.key) ?? {
+				display: norm.display,
+				score: 0,
+				domains: new Set<string>(),
+				urls: new Set<string>(),
+			};
+			if (!a.domains.has(domainOf(url))) {
+				a.score += score;
+				a.domains.add(domainOf(url));
+			}
+			a.urls.add(url);
+			addrAcc.set(norm.key, a);
+		}
+	};
 	for (const r of ranked) {
 		consider(`${r.title} ${r.content}`, r.url);
+		considerAddresses(`${r.title} ${r.content}`, r.url);
 		const page = textByUrl.get(r.url);
-		if (page) consider(page, r.url);
+		if (page) {
+			consider(page, r.url);
+			considerAddresses(page, r.url);
+		}
 	}
+	const topAddresses = Array.from(addrAcc.values())
+		.sort((a, b) => b.score - a.score || b.domains.size - a.domains.size)
+		.slice(0, 4);
 
 	const top = Array.from(acc.values())
 		.sort((a, b) => b.score - a.score || b.domains.size - a.domains.size)
@@ -240,6 +388,7 @@ export async function lookupPerson(
 	// else the best-matching records.
 	const contributing = new Set<string>();
 	top.forEach((c) => c.urls.forEach((u: string) => contributing.add(u)));
+	topAddresses.forEach((c) => c.urls.forEach((u: string) => contributing.add(u)));
 	const sourceRaw = (
 		contributing.size
 			? ranked.filter((r) => contributing.has(r.url))
@@ -263,10 +412,18 @@ export async function lookupPerson(
 			.filter((i): i is number => i !== undefined),
 	}));
 
+	const addresses: AddressCandidate[] = topAddresses.map((c) => ({
+		address: c.display,
+		score: c.score,
+		sourceIndexes: Array.from(c.urls)
+			.map((u) => indexByUrl.get(u))
+			.filter((i): i is number => i !== undefined),
+	}));
+
 	// Closest corroborated info when no number surfaces: where records
 	// place them / who they're related to, from the best snippets.
 	let closest: string | null = null;
-	if (candidates.length === 0) {
+	if (candidates.length === 0 || addresses.length === 0) {
 		const bits: string[] = [];
 		for (const r of sourceRaw.slice(0, 4)) {
 			const text = `${r.title} ${r.content}`;
@@ -281,41 +438,93 @@ export async function lookupPerson(
 	return {
 		name: pq.name,
 		place: pq.place,
+		wantsPhone: pq.wantsPhone,
+		wantsAddress: pq.wantsAddress,
 		candidates,
+		addresses,
+		age,
 		sources,
 		checked: PEOPLE_DOMAINS.map((d) => d.label),
 		closest,
 	};
 }
 
-/** Deterministic answer text. Citations follow the house rule:
- * [n] only when 2+ visible sources back the answer. */
+/** Deterministic answer text. Covers everything asked — phone
+ * and/or address — and says so explicitly when a half isn't
+ * publicly listed instead of silently omitting it. Citations
+ * follow the house rule: [n] only when 2+ visible sources. */
 export function peopleAnswer(result: PeopleResult): string {
 	const cite = (indexes: number[]) =>
 		result.sources.length >= 2 && indexes.length
 			? " " + indexes.map((i) => `[${i + 1}]`).join("")
 			: "";
 	const where = result.place ? ` of ${result.place}` : "";
-	if (result.candidates.length === 0) {
-		const checked = result.checked.join(", ");
-		return (
-			`No publicly listed phone number for ${result.name}${where} turned up. ` +
-			`I checked ${checked} and general web records.` +
-			(result.closest ? ` Closest records: ${result.closest}.` : "") +
-			` If you know a middle initial, approximate age, or a relative's name, that can narrow it to the right record.`
-		);
+	const checked = result.checked.join(", ");
+	const sections: string[] = [];
+	const both = result.wantsPhone && result.wantsAddress;
+
+	if (result.wantsPhone) {
+		if (result.candidates.length === 0) {
+			sections.push(
+				`No publicly listed phone number for ${result.name}${where} turned up. ` +
+					`I checked ${checked} and general web records.` +
+					(result.closest ? ` Closest records: ${result.closest}.` : ""),
+			);
+		} else {
+			const [best, ...rest] = result.candidates;
+			const corroboration =
+				best.sourceIndexes.length >= 2
+					? `listed for ${result.name}${where} across ${best.sourceIndexes.length} public directories`
+					: `listed for ${result.name}${where} in public directory records`;
+			let text = `${both ? "**Phone:** " : ""}**${best.number}** — ${corroboration}.${cite(best.sourceIndexes)}`;
+			if (rest.length) {
+				text += `\n\nOther numbers in public records for ${result.name}:`;
+				for (const c of rest)
+					text += `\n- ${c.number}${cite(c.sourceIndexes)}`;
+			}
+			sections.push(text);
+		}
 	}
-	const [best, ...rest] = result.candidates;
-	const corroboration =
-		best.sourceIndexes.length >= 2
-			? `listed for ${result.name}${where} across ${best.sourceIndexes.length} public directories`
-			: `listed for ${result.name}${where} in public directory records`;
-	let text = `**${best.number}** — ${corroboration}.${cite(best.sourceIndexes)}`;
-	if (rest.length) {
-		text += `\n\nOther numbers in public records for ${result.name}:`;
-		for (const c of rest)
-			text += `\n- ${c.number}${cite(c.sourceIndexes)}`;
+
+	if (result.wantsAddress) {
+		if (result.addresses.length === 0) {
+			sections.push(
+				`${both ? "**Address:** " : ""}No publicly listed street address for ${result.name}${where} turned up in the directories checked (${checked}).` +
+					(result.closest
+						? ` Closest records: ${result.closest}.`
+						: result.place
+							? ` Records place them in ${result.place}, but no street address is listed publicly.`
+							: ""),
+			);
+		} else {
+			const [best, ...rest] = result.addresses;
+			const corroboration =
+				best.sourceIndexes.length >= 2
+					? `listed for ${result.name}${where} across ${best.sourceIndexes.length} public directories`
+					: `listed for ${result.name}${where} in public directory records`;
+			let text = `${both ? "**Address:** " : ""}**${best.address}** — ${corroboration}.${cite(best.sourceIndexes)}`;
+			if (rest.length) {
+				text += `\n\nOther addresses in public records for ${result.name}:`;
+				for (const c of rest)
+					text += `\n- ${c.address}${cite(c.sourceIndexes)}`;
+			}
+			sections.push(text);
+		}
+	}
+
+	if (result.age !== null)
+		sections.push(`Age listed as ${result.age}.`);
+
+	let text = sections.join("\n\n");
+	if (
+		(result.wantsPhone && result.candidates.length > 1) ||
+		(result.wantsAddress && result.addresses.length > 1)
+	)
 		text += `\n\nDirectory listings can be outdated — if the first doesn't reach them, try the others in order.`;
-	}
+	if (
+		(result.wantsPhone && result.candidates.length === 0) ||
+		(result.wantsAddress && result.addresses.length === 0)
+	)
+		text += `\n\nIf you know a middle initial, approximate age, or a relative's name, that can narrow it to the right record.`;
 	return text;
 }
