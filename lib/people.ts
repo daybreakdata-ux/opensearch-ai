@@ -209,7 +209,7 @@ export async function lookupPerson(
 				score += 2;
 			// "belongs to <someone else>" — a relative's number, not theirs.
 			const owner = window.match(/belongs to ([a-z]+ [a-z]+)/);
-			if (owner && owner[1] !== nameLower) score -= 6;
+			if (owner && owner[1] !== nameLower) continue;
 			if (score <= 0) continue;
 			const a = acc.get(digits) ?? {
 				digits,
