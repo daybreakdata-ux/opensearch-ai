@@ -4,15 +4,23 @@ import { parsePeopleQuery } from "./people-intent";
 const cases: [string, unknown][] = [
 	[
 		"What is earl royce of greentown Indianas phone number",
-		{ name: "Earl Royce", place: "Greentown Indiana", kind: "phone" },
+		{ name: "Earl Royce", place: "Greentown Indiana", kind: "phone", wantsPhone: true, wantsAddress: false },
 	],
 	[
 		"phone number for John Smith in Kokomo Indiana",
-		{ name: "John Smith", place: "Kokomo Indiana", kind: "phone" },
+		{ name: "John Smith", place: "Kokomo Indiana", kind: "phone", wantsPhone: true, wantsAddress: false },
 	],
 	[
 		"Jane Doe's phone number",
-		{ name: "Jane Doe", place: null, kind: "phone" },
+		{ name: "Jane Doe", place: null, kind: "phone", wantsPhone: true, wantsAddress: false },
+	],
+	[
+		"What is Daniel Brown jr from Kokomo Indiana phone number and address",
+		{ name: "Daniel Brown JR", place: "Kokomo Indiana", kind: "phone", wantsPhone: true, wantsAddress: true },
+	],
+	[
+		"What is Daniel Brown jr from Kokomo Indiana address",
+		{ name: "Daniel Brown JR", place: "Kokomo Indiana", kind: "address", wantsPhone: false, wantsAddress: true },
 	],
 	["Walmart phone number", null],
 	["weather in Kokomo", null],
