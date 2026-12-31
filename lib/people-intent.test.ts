@@ -25,6 +25,34 @@ const cases: [string, unknown][] = [
 	["Walmart phone number", null],
 	["weather in Kokomo", null],
 	["how much is a phone", null],
+	// Bare name + place (2026-12-31): both halves answered.
+	[
+		"Bridget Marshall Kokomo Indiana",
+		{ name: "Bridget Marshall", place: "Kokomo Indiana", kind: "contact", wantsPhone: true, wantsAddress: true },
+	],
+	[
+		"bridget marshall in kokomo indiana",
+		{ name: "Bridget Marshall", place: "Kokomo Indiana", kind: "contact", wantsPhone: true, wantsAddress: true },
+	],
+	[
+		"Daniel Brown Jr Kokomo Indiana",
+		{ name: "Daniel Brown JR", place: "Kokomo Indiana", kind: "contact", wantsPhone: true, wantsAddress: true },
+	],
+	[
+		"Mary Ann Smith Fort Wayne Indiana",
+		{ name: "Mary Ann Smith", place: "Fort Wayne Indiana", kind: "contact", wantsPhone: true, wantsAddress: true },
+	],
+	[
+		"Bridget Marshall Kokomo IN",
+		{ name: "Bridget Marshall", place: "Kokomo IN", kind: "contact", wantsPhone: true, wantsAddress: true },
+	],
+	// Bare name with no place, and non-people place queries, never route.
+	["Bridget Marshall", null],
+	["Walmart Kokomo Indiana", null],
+	["Best Pizza Kokomo Indiana", null],
+	["weather Kokomo Indiana", null],
+	["Kokomo Indiana", null],
+	["how much is a phone in Kokomo Indiana", null],
 ];
 
 let failed = 0;
