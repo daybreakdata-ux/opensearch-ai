@@ -12,6 +12,10 @@ export interface PeopleQuery {
 	// must be answered in both halves, never just one.
 	wantsPhone: boolean;
 	wantsAddress: boolean;
+	// Set when this is the reply to a clarification question Orion
+	// asked ("which listing matches?") — the reply text itself
+	// (an option number, a city, a name), used to pick the record.
+	clarification?: string;
 }
 
 const US_STATES =
@@ -181,6 +185,15 @@ export interface ReversePhoneQuery {
 	digits: string; // 10 digits, no country code
 	formatted: string; // (AAA) BBB-CCCC
 	followUp: boolean; // number came from conversation context
+	// Set when this is the reply to a clarification question Orion
+	// asked about conflicting listings for this number — the reply
+	// text (option number, name, or city) picks the record.
+	clarification?: string;
+}
+
+export interface PriorMessage {
+	role: string;
+	content: string;
 }
 
 // A US number in any common format. Area code and exchange start
@@ -275,6 +288,92 @@ export function parseReversePhoneQuery(
 		}
 	}
 	return null;
+}
+
+// Clarification replies (Justin, 2027-01-01): when listings for a
+// number conflict, Orion asks which one matches instead of dumping
+// a sporadic mixed answer. The reply ("2", "Muncie", "the Kokomo
+// one", "Danielle") is short and carries no number of its own, so
+// it only routes when the immediately preceding assistant message
+// was that clarification question — the marker phrase + the number
+// are read back out of it. A fresh explicit lookup, a weather
+// question, or a long unrelated message never routes here.
+const REVERSE_CLARIFY_MARKER =
+	/I found a few different listings for \*\*\((\d{3})\) (\d{3})-(\d{4})\*\*/;
+const PEOPLE_CLARIFY_MARKER =
+	/I found a few different listings for \*\*([A-Z][a-z]+(?: [A-Z][a-z.'-]+){1,3})\*\*/;
+
+const lastAssistant = (prior: PriorMessage[]): string | null => {
+	for (let i = prior.length - 1; i >= 0; i--) {
+		const m = prior[i];
+		if (m && m.role === "assistant" && typeof m.content === "string")
+			return m.content;
+	}
+	return null;
+};
+
+// A clarification reply is a pick, not a new question: short, no
+// question words, not a fresh search topic.
+const isClarificationReply = (q: string): boolean => {
+	if (!q || q.length > 80) return false;
+	if (q.split(/\s+/).length > 8) return false;
+	if (
+		/\b(weather|forecast|hours|directions|price|buy|menu|news|recipe|how|what|when|where|why)\b/i.test(
+			q,
+		)
+	)
+		return false;
+	return true;
+};
+
+export function parseReverseClarificationReply(
+	query: string,
+	priorMessages: PriorMessage[] = [],
+): ReversePhoneQuery | null {
+	const q = (query ?? "").trim().replace(/\s+/g, " ");
+	if (!isClarificationReply(q)) return null;
+	// A reply that itself contains a (different) number is a fresh
+	// lookup, handled by parseReversePhoneQuery.
+	if (extractPhoneDigits(q)) return null;
+	const assistant = lastAssistant(priorMessages);
+	if (!assistant) return null;
+	const m = assistant.match(REVERSE_CLARIFY_MARKER);
+	if (!m) return null;
+	const digits = `${m[1]}${m[2]}${m[3]}`;
+	return {
+		digits,
+		formatted: formatDigits(digits),
+		followUp: true,
+		clarification: q,
+	};
+}
+
+export function parsePeopleClarificationReply(
+	query: string,
+	priorMessages: PriorMessage[] = [],
+): PeopleQuery | null {
+	const q = (query ?? "").trim().replace(/\s+/g, " ");
+	if (!isClarificationReply(q)) return null;
+	if (extractPhoneDigits(q)) return null;
+	const assistant = lastAssistant(priorMessages);
+	if (!assistant) return null;
+	// Reverse-lookup clarification wins its own replies.
+	if (REVERSE_CLARIFY_MARKER.test(assistant)) return null;
+	const m = assistant.match(PEOPLE_CLARIFY_MARKER);
+	if (!m) return null;
+	// A city/state reply narrows the search place; an option number
+	// is resolved against the re-run candidate list in people.ts.
+	const isOption = /^(?:option\s*)?[1-9]$|^(?:the\s+)?(?:first|second|third|fourth)(?:\s+one)?$/i.test(
+		q.replace(/[?.!]+$/g, ""),
+	);
+	return {
+		name: m[1],
+		place: isOption ? null : cleanPlace(q.replace(/^the\s+/i, "").replace(/\s+one$/i, "")),
+		kind: "contact",
+		wantsPhone: true,
+		wantsAddress: true,
+		clarification: q,
+	};
 }
 
 export function parsePeopleQuery(query: string): PeopleQuery | null {

@@ -108,3 +108,53 @@ for (const [q, prior, expected] of reverseCases) {
 	} else console.log("ok reverse", q, "->", got);
 }
 if (reverseFailed) process.exit(1);
+
+// Clarification replies (2027-01-01): short picks resolve only
+// when Orion just asked which listing matches.
+import {
+	parseReverseClarificationReply,
+	parsePeopleClarificationReply,
+} from "./people-intent";
+
+const clarifyPrior = [
+	{ role: "user", content: "Whos number is (765) 513-4749" },
+	{
+		role: "assistant",
+		content:
+			"I found a few different listings for **(765) 513-4749**, and they don't line up...\n\n1. **Danielle Fillmore** — Muncie, IN\n\nWhich one matches?",
+	},
+];
+const clarifyCases: [string, unknown][] = [
+	["Muncie", { digits: "7655134749", formatted: "(765) 513-4749", followUp: true, clarification: "Muncie" }],
+	["2", { digits: "7655134749", formatted: "(765) 513-4749", followUp: true, clarification: "2" }],
+	["the Kokomo one", { digits: "7655134749", formatted: "(765) 513-4749", followUp: true, clarification: "the Kokomo one" }],
+	["weather in Kokomo", null],
+	["765-457-4917", null], // fresh number = fresh lookup
+];
+let clarifyFailed = 0;
+for (const [q, expected] of clarifyCases) {
+	const got = parseReverseClarificationReply(q, clarifyPrior);
+	const ok = JSON.stringify(got) === JSON.stringify(expected);
+	if (!ok) {
+		clarifyFailed++;
+		console.error("FAIL clarify", q, "got", got, "expected", expected);
+	} else console.log("ok clarify", q, "->", got);
+}
+if (parseReverseClarificationReply("Muncie", []) !== null) {
+	clarifyFailed++;
+	console.error("FAIL clarify without prior question routed");
+}
+const peoplePrior = [
+	{ role: "user", content: "John Smith phone number" },
+	{
+		role: "assistant",
+		content:
+			"I found a few different listings for **John Smith**, and they don't line up...\n\nWhich one matches?",
+	},
+];
+const peopleReply = parsePeopleClarificationReply("Kokomo Indiana", peoplePrior);
+if (!peopleReply || peopleReply.name !== "John Smith" || !peopleReply.place) {
+	clarifyFailed++;
+	console.error("FAIL people clarify reply", peopleReply);
+} else console.log("ok people clarify ->", peopleReply);
+if (clarifyFailed) process.exit(1);

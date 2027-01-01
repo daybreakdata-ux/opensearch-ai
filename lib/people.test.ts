@@ -1,7 +1,7 @@
 // Run: npx tsx lib/people.test.ts
 // End-to-end lookup logic against real public-directory snippets
 // (fetch stubbed: Tavily search + page fetches return canned records).
-import { parsePeopleQuery, parseReversePhoneQuery } from "./people-intent";
+import { parsePeopleQuery, parseReversePhoneQuery, parseReverseClarificationReply, parsePeopleClarificationReply } from "./people-intent";
 import { lookupPerson, peopleAnswer, lookupPhoneNumber, reversePhoneAnswer } from "./people";
 
 process.env.TAVILY_API_KEY = "test";
@@ -161,6 +161,141 @@ check("owner not listed stated", ra3.includes("No publicly listed owner"));
 check("address not listed stated", ra3.includes("No publicly listed street address"));
 check("checked named", ra3.includes("TruePeopleSearch"));
 check("no deflection 2", !/do not have access/i.test(ra3));
+
+
+// 8. Reverse conflicting records (Justin's 2027-01-01 screenshot
+// shape): three different owners in TN/IN/OR, glued surname,
+// carrier-city artifact. Must ask clarification with grouped
+// options — no mixed pairing, no Cincinnati location.
+current = [
+	{
+		title: "765-513-4749 - USPhoneBook",
+		url: "https://www.usphonebook.com/765-513-4749",
+		content:
+			"The phone number (765) 513-4749 belongs to Theodore Stephenson in La Vergne, Tennessee. Address: 224 Quiet Ln, La Vergne, TN 37086. Carrier: Cincinnati Bell. Line type: Wireless. Location: Cincinnati, OH.",
+	},
+	{
+		title: "(765) 513-4749 - ThatsThem",
+		url: "https://thatsthem.com/phone/765-513-4749",
+		content:
+			"765-513-4749 belongs to Danielle Fillmoreinclude relatives in Muncie, Indiana. Address: 6409 N Bobtail Dr, Muncie, IN 47304.",
+	},
+	{
+		title: "7655134749 - Whitepages",
+		url: "https://www.whitepages.com/phone/765-513-4749",
+		content:
+			"Owner: Jon M Boss, Hillsboro, OR. Phone (765) 513-4749. Address: 20 NE Tandem Way, Hillsboro, OR 97124. This number is flagged in spam reports. Check if this number is spam.",
+	},
+];
+const conflictResult = await lookupPhoneNumber(rq);
+const ca = reversePhoneAnswer(conflictResult);
+console.log("\n--- Reverse conflicting (clarification) ---\n" + ca + "\n");
+check("clarification asked", ca.includes("Which one matches?"));
+check("clarification marker", ca.includes("I found a few different listings for **(765) 513-4749**"));
+check("glued name fixed", ca.includes("Danielle Fillmore") && !ca.includes("Fillmoreinclude"));
+check("no carrier city location", !ca.includes("Cincinnati, OH"));
+const theoLine = ca.split("\n").find((l) => l.includes("Theodore Stephenson")) ?? "";
+const daniLine = ca.split("\n").find((l) => l.includes("Danielle Fillmore")) ?? "";
+check("theodore paired with TN only", theoLine.includes("La Vergne") && !theoLine.includes("Muncie") && !theoLine.includes("Hillsboro"), theoLine);
+check("danielle paired with Muncie only", daniLine.includes("Muncie") && !daniLine.includes("La Vergne") && !daniLine.includes("Hillsboro"), daniLine);
+check("no sporadic owner section", !ca.includes("**Owner:**"));
+
+// 9. Clarification reply resolves: city reply and option reply.
+const priorClarify = [
+	{ role: "user", content: "Whos number is (765) 513-4749" },
+	{ role: "assistant", content: ca },
+];
+const replyQ = parseReverseClarificationReply("Muncie", priorClarify)!;
+check("city reply routes", replyQ?.digits === "7655134749" && replyQ?.clarification === "Muncie");
+const resolved = reversePhoneAnswer(await lookupPhoneNumber(replyQ));
+console.log("--- Reverse clarification resolved (Muncie) ---\n" + resolved + "\n");
+check("resolved owner", resolved.includes("**Owner:** **Danielle Fillmore**"));
+check("resolved address hers", resolved.includes("6409 N Bobtail Dr, Muncie, IN 47304"));
+check("resolved no TN address", !resolved.includes("224 Quiet Ln"));
+check("resolved no question", !resolved.includes("Which one matches?"));
+const optQ = parseReverseClarificationReply("1", priorClarify)!;
+const optResolved = reversePhoneAnswer(await lookupPhoneNumber(optQ));
+check("option reply resolves", optResolved.includes("**Owner:**") && !optResolved.includes("Which one matches?"), optResolved.split("\n")[0]);
+check("unrelated reply no route", parseReverseClarificationReply("weather in Kokomo tomorrow", priorClarify) === null);
+check("reply without clarification no route", parseReverseClarificationReply("Muncie", [{ role: "assistant", content: "Some answer" }]) === null);
+
+// 10. Strong single candidate answers directly (no clarification).
+current = [
+	{
+		title: "765-513-4749 | Kokomo, IN - USPhoneBook",
+		url: "https://www.usphonebook.com/765-513-4749",
+		content:
+			"The phone number (765) 513-4749 belongs to John Q Sample in Kokomo, Indiana. Address: 123 E Markland Ave, Kokomo, IN 46901. Carrier: Verizon Wireless. Line type: Wireless.",
+	},
+	{
+		title: "(765) 513-4749 - ThatsThem",
+		url: "https://thatsthem.com/phone/765-513-4749",
+		content:
+			"765-513-4749 is associated with John Q Sample, Kokomo, IN.",
+	},
+	{
+		title: "(765) 513-4749 - AnyWho",
+		url: "https://www.anywho.com/phone/765-513-4749",
+		content: "Owner: John Sample, Kokomo, IN. (765) 513-4749.",
+	},
+];
+const strong = reversePhoneAnswer(await lookupPhoneNumber(rq));
+check("strong candidate direct", strong.includes("**Owner:** **John Q Sample**") && !strong.includes("Which one matches?"));
+
+// 11. Forward adversarial: directory page with target + relatives
+// + a same-name stranger. Must return the target's number only.
+current = [
+	{
+		title: "Daniel Brown in Kokomo, IN | TruePeopleSearch",
+		url: "https://www.truepeoplesearch.com/find/person/daniel-brown",
+		content:
+			"Daniel Brown Jr, Kokomo, IN. Phone numbers for Daniel Brown Jr: (765) 457-4917. Current address: 1119 S Buckeye St, Kokomo, IN 46902. Relatives include Judy Brown, phone (765) 555-0111. Daniel Brown in Auburn, Indiana, phone (260) 333-3349 belongs to Daniel Nathan Brown.",
+	},
+	{
+		title: "Daniel Brown Jr Kokomo IN - UnMask",
+		url: "https://unmask.com/Daniel-Brown/IN-Kokomo/",
+		content:
+			"Daniel Brown Jr, Kokomo, IN. Phone Numbers: (765) 457-4917. Address History: 1119 S Buckeye St, Kokomo, IN 46902. Relatives include Judy Brown (765) 210-9999.",
+	},
+];
+const adv = peopleAnswer((await lookupPerson(q1))!);
+console.log("--- Forward adversarial relatives ---\n" + adv + "\n");
+check("target number first", adv.includes("**(765) 457-4917**"));
+check("relative number excluded", !adv.includes("555-0111") && !adv.includes("210-9999"));
+check("stranger number excluded", !adv.includes("333-3349"));
+
+// 12. Forward same-name different-city, no place given, tied
+// evidence: clarify instead of asserting one.
+current = [
+	{
+		title: "John Smith in Kokomo, IN | Information.com",
+		url: "https://information.com/people/john-smith/kokomo-in/",
+		content:
+			"John Smith of Kokomo, Indiana. Phone numbers associated with John Smith are (765) 457-1111. Current address: 100 E Markland Ave, Kokomo, IN 46901.",
+	},
+	{
+		title: "John Smith in Fort Wayne, IN | UnMask",
+		url: "https://unmask.com/John-Smith/IN-Fort-Wayne/",
+		content:
+			"John Smith of Fort Wayne, Indiana. Phone numbers associated with John Smith are (260) 333-2222. Current address: 200 W Wayne St, Fort Wayne, IN 46802.",
+	},
+];
+const tieQ = parsePeopleQuery("John Smith phone number")!;
+const tieResult = await lookupPerson(tieQ);
+const tieAnswer = peopleAnswer(tieResult!);
+console.log("--- Forward same-name tie (clarification) ---\n" + tieAnswer + "\n");
+check("forward clarification asked", tieAnswer.includes("Which one matches?"));
+check("forward clarification marker", tieAnswer.includes("I found a few different listings for **John Smith**"));
+const tiePrior = [
+	{ role: "user", content: "John Smith phone number" },
+	{ role: "assistant", content: tieAnswer },
+];
+const cityReply = parsePeopleClarificationReply("Kokomo Indiana", tiePrior)!;
+check("forward city reply routes", cityReply?.name === "John Smith" && !!cityReply?.place);
+const tieResolved = peopleAnswer((await lookupPerson(cityReply))!);
+console.log("--- Forward clarification resolved ---\n" + tieResolved + "\n");
+check("forward resolved Kokomo number", tieResolved.includes("(765) 457-1111"));
+check("forward resolved no question", !tieResolved.includes("Which one matches?"));
 
 
 if (failed) process.exit(1);

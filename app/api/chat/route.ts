@@ -28,6 +28,8 @@ import { extractStore } from "@/lib/store";
 import {
 	parsePeopleQuery,
 	parseReversePhoneQuery,
+	parseReverseClarificationReply,
+	parsePeopleClarificationReply,
 } from "@/lib/people-intent";
 import {
 	lookupPerson,
@@ -326,10 +328,21 @@ export const POST = async (request: Request): Promise<Response> => {
 					)
 					.map((m) => m.content)
 			: [];
-		const reverseQuery = parseReversePhoneQuery(
-			body.input,
-			priorUserMessages,
-		);
+		const priorMessages = Array.isArray(body.messages)
+			? body.messages.filter(
+					(m) =>
+						m &&
+						(m.role === "user" || m.role === "assistant") &&
+						typeof m.content === "string",
+				)
+			: [];
+		// Clarification reply (Justin, 2027-01-01): when listings
+		// conflicted, Orion asked which one matches; a short reply
+		// ("2", "Muncie") resolves that record instead of falling
+		// through to generic chat. Checked before a fresh lookup.
+		const reverseQuery =
+			parseReverseClarificationReply(body.input, priorMessages) ??
+			parseReversePhoneQuery(body.input, priorUserMessages);
 		if (reverseQuery) {
 			const reverse = await lookupPhoneNumber(reverseQuery).catch(
 				() => null,
@@ -354,16 +367,34 @@ export const POST = async (request: Request): Promise<Response> => {
 	// publicly listed number — never a deflection to go check
 	// Whitepages/Spokeo yourself. Deterministic answer, no Gemini
 	// call. Any failure falls through to normal search.
-	// Follow-ups never re-route.
-	if (!body.data) {
-		const peopleQuery = parsePeopleQuery(body.input);
+	// Follow-ups never re-route — except a clarification reply to
+	// a conflicting-listings question Orion just asked, which
+	// resolves the record (Justin, 2027-01-01).
+	{
+		const priorMessages = Array.isArray(body.messages)
+			? body.messages.filter(
+					(m) =>
+						m &&
+						(m.role === "user" || m.role === "assistant") &&
+						typeof m.content === "string",
+				)
+			: [];
+		const clarifyQuery = parsePeopleClarificationReply(
+			body.input,
+			priorMessages,
+		);
+		const peopleQuery =
+			clarifyQuery ?? (!body.data ? parsePeopleQuery(body.input) : null);
 		if (peopleQuery) {
 			const people = await lookupPerson(peopleQuery).catch(() => null);
 			if (people)
 				return directoryAnswer(
 					people.sources,
 					peopleAnswer(people),
-					body.input,
+					clarifyQuery && body.data
+						? (priorMessages.find((m) => m.role === "user")?.content ??
+							body.input)
+						: body.input,
 				);
 		}
 	}
