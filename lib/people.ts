@@ -6,7 +6,7 @@
 // circumvention (blocked/paywalled pages just contribute their
 // public search snippet).
 
-import type { PeopleQuery } from "./people-intent";
+import type { PeopleQuery, ReversePhoneQuery } from "./people-intent";
 
 export interface PeopleSource {
 	title: string;
@@ -527,4 +527,414 @@ export function peopleAnswer(result: PeopleResult): string {
 	)
 		text += `\n\nIf you know a middle initial, approximate age, or a relative's name, that can narrow it to the right record.`;
 	return text;
+}
+
+// ------------------------------------------------------------------
+// Reverse phone lookup (Justin, 2026-12-31): a bare number or
+// "who's number is it" deep-searches the same public directories
+// for who the number is publicly listed to. Same rules as people
+// lookup: publicly listed info only, corroboration scoring across
+// distinct domains, ranked candidates when records conflict, and
+// an explicit not-publicly-listed answer — never the "I do not
+// have access to private personal data" deflection.
+
+export interface OwnerCandidate {
+	name: string;
+	score: number;
+	sourceIndexes: number[];
+}
+
+export interface LocationCandidate {
+	label: string; // "Kokomo, IN"
+	score: number;
+	sourceIndexes: number[];
+}
+
+export interface ReversePhoneResult {
+	digits: string;
+	formatted: string;
+	owners: OwnerCandidate[];
+	locations: LocationCandidate[];
+	addresses: AddressCandidate[];
+	carrier: string | null;
+	lineType: string | null;
+	spamReports: string | null;
+	sources: PeopleSource[];
+	checked: string[];
+	searchFailed: boolean;
+}
+
+const NAME_WORD = String.raw`[A-Z][a-z]+(?:['-][A-Z]?[a-z]+)?`;
+const NAME_RE_SRC = String.raw`(${NAME_WORD}(?:\s+[A-Z]\.?)?(?:\s+${NAME_WORD}){1,3}(?:\s+(?:Jr|Sr|II|III|IV)\.?)?)`;
+const OWNER_PATTERNS: { re: RegExp; score: number }[] = [
+	{ re: new RegExp(String.raw`[Bb]elongs to\s+${NAME_RE_SRC}`), score: 6 },
+	{ re: new RegExp(String.raw`[Oo]wner(?:\s+name)?\s*(?:is|:)\s*${NAME_RE_SRC}`), score: 6 },
+	{ re: new RegExp(String.raw`[Rr]egistered to\s+${NAME_RE_SRC}`), score: 6 },
+	{ re: new RegExp(String.raw`[Ss]ubscriber\s*(?:is|:)\s*${NAME_RE_SRC}`), score: 5 },
+	{ re: new RegExp(String.raw`[Nn]ame\s*:\s*${NAME_RE_SRC}`), score: 5 },
+	{ re: new RegExp(String.raw`[Cc]aller(?:\s+name)?\s*(?:is|:)\s*${NAME_RE_SRC}`), score: 5 },
+	{ re: new RegExp(String.raw`[Pp]hone number (?:for|of)\s+${NAME_RE_SRC}`), score: 5 },
+	{ re: new RegExp(String.raw`${NAME_RE_SRC}['’]s phone number`), score: 5 },
+	{ re: new RegExp(String.raw`[Aa]ssociated with\s+${NAME_RE_SRC}`), score: 4 },
+	{ re: new RegExp(String.raw`${NAME_RE_SRC},\s*age\s+\d{2}\b`), score: 4 },
+	{ re: new RegExp(String.raw`^${NAME_RE_SRC}\s+in\s+[A-Z][a-z]+,\s*[A-Z]{2}\b`), score: 4 },
+];
+
+const NOT_A_NAME =
+	/\b(phone|number|lookup|search|people|directory|address|history|relatives|current|previous|carrier|wireless|landline|mobile|cellular|voip|spam|scam|unknown|private|reverse|caller|report|reports|whitepages|spokeo|anywho|unmask|radaris|beenverified|information|verizon|t-mobile|at&t|sprint|google|voice|textnow|bandwidth|level|inteliquent|peerless|onvoy|sinch|twilio)\b/i;
+const STATE_ABBRS = new Set(Object.values(STATE_ABBR));
+
+const cleanOwnerName = (raw: string): string | null => {
+	let name = raw.trim().replace(/\s+/g, " ").replace(/[.,]+$/g, "");
+	// "John Smith In Kokomo" style over-capture: cut at a place word.
+	name = name.replace(/\s+(In|Of|From|At|The|And)\s+.*$/, "").trim();
+	const words = name.split(" ");
+	if (words.length < 2 || words.length > 5) return null;
+	if (NOT_A_NAME.test(name)) return null;
+	// A state name as the last word means this is a place, not a person.
+	if (STATE_ABBR[words[words.length - 1].toLowerCase()]) return null;
+	if (words.some((w) => STATE_ABBRS.has(w))) return null;
+	return name;
+};
+
+export async function lookupPhoneNumber(
+	rq: ReversePhoneQuery,
+): Promise<ReversePhoneResult> {
+	const { digits, formatted } = rq;
+	const dashed = `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+	const base: ReversePhoneResult = {
+		digits,
+		formatted,
+		owners: [],
+		locations: [],
+		addresses: [],
+		carrier: null,
+		lineType: null,
+		spamReports: null,
+		sources: [],
+		checked: PEOPLE_DOMAINS.map((d) => d.label),
+		searchFailed: false,
+	};
+	const siteGroup = (from: number, to: number) =>
+		PEOPLE_DOMAINS.slice(from, to)
+			.map((d) => `site:${d.domain}`)
+			.join(" OR ");
+	const queries = [
+		`"${dashed}"`,
+		`"${formatted}" OR "${digits}"`,
+		`"${dashed}" belongs to OR owner OR "phone number for"`,
+		`"${dashed}" ${siteGroup(0, 6)}`,
+		`"${dashed}" ${siteGroup(6, 12)}`,
+		`"${dashed}" ${siteGroup(12, PEOPLE_DOMAINS.length)}`,
+		`"${dashed}" carrier OR spam OR scam OR caller OR robocall`,
+	];
+	const batches = await Promise.all(queries.map(tavily));
+	const seen = new Set<string>();
+	const raw: RawResult[] = [];
+	for (const batch of batches)
+		for (const r of batch) {
+			if (!r.url || seen.has(r.url)) continue;
+			seen.add(r.url);
+			raw.push(r);
+		}
+	if (raw.length === 0) return { ...base, searchFailed: true };
+
+	// The target number in any format, for windowing evidence.
+	const targetRe = new RegExp(
+		String.raw`(?:\+?1[\s.-]?)?\(?${digits.slice(0, 3)}\)?[\s.-]?${digits.slice(3, 6)}[\s.-]?${digits.slice(6)}`,
+		"g",
+	);
+	const hasTarget = (text: string) => {
+		targetRe.lastIndex = 0;
+		return targetRe.test(text);
+	};
+	const rank = (r: RawResult) => {
+		let s = 0;
+		if (PEOPLE_DOMAINS.some((d) => domainOf(r.url).endsWith(d.domain)))
+			s += 3;
+		if (hasTarget(`${r.title} ${r.content}`)) s += 3;
+		if (/\b(belongs to|owner|registered to)\b/i.test(r.content)) s += 2;
+		return s;
+	};
+	const ranked = [...raw].sort((a, b) => rank(b) - rank(a));
+	const toFetch = ranked.slice(0, 8);
+	const pageTexts = await Promise.all(toFetch.map((r) => fetchPageText(r.url)));
+	const textByUrl = new Map<string, string>();
+	toFetch.forEach((r, i) => {
+		if (pageTexts[i]) textByUrl.set(r.url, pageTexts[i]);
+	});
+
+	interface Acc {
+		label: string;
+		byDomain: Map<string, number>;
+		urls: Set<string>;
+	}
+	const newAcc = (label: string): Acc => ({
+		label,
+		byDomain: new Map(),
+		urls: new Set(),
+	});
+	const addTo = (
+		map: Map<string, Acc>,
+		key: string,
+		label: string,
+		score: number,
+		url: string,
+	) => {
+		const a = map.get(key) ?? newAcc(label);
+		const domain = domainOf(url);
+		// Each distinct domain corroborates once, at its best score.
+		if (score > (a.byDomain.get(domain) ?? 0))
+			a.byDomain.set(domain, score);
+		a.urls.add(url);
+		map.set(key, a);
+	};
+	const total = (a: Acc) =>
+		Array.from(a.byDomain.values()).reduce((x, y) => x + y, 0);
+
+	const ownerAcc = new Map<string, Acc>();
+	const locationAcc = new Map<string, Acc>();
+	const addrAcc = new Map<string, Acc>();
+	const contributing = new Set<string>();
+	let carrier: string | null = null;
+	let lineType: string | null = null;
+	let spamReports: string | null = null;
+
+	const considerWindow = (window: string, url: string, isTitle: boolean) => {
+		const directory = PEOPLE_DOMAINS.some((d) =>
+			domainOf(url).endsWith(d.domain),
+		);
+		const bonus = directory ? 2 : 0;
+		for (const { re, score } of OWNER_PATTERNS) {
+			const m = window.match(re);
+			if (!m) continue;
+			const name = cleanOwnerName(m[1]);
+			if (!name) continue;
+			// A relative's name next to the number is not the owner.
+			const before = window.slice(0, m.index ?? 0).toLowerCase();
+			if (/relatives?(?: include|:)?[^.]{0,60}$/.test(before)) continue;
+			addTo(ownerAcc, name.toLowerCase(), name, score + bonus, url);
+			contributing.add(url);
+		}
+		// Location: "Kokomo, IN" / "Kokomo, Indiana" near the number.
+		for (const m of Array.from(
+			window.matchAll(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}),\s*([A-Z]{2})\b/g),
+		)) {
+			if (!STATE_ABBRS.has(m[2])) continue;
+			const city = m[1].trim();
+			if (NOT_A_NAME.test(city) || city.split(" ").length > 3) continue;
+			const label = `${city}, ${m[2]}`;
+			addTo(locationAcc, label.toLowerCase(), label, 3 + bonus, url);
+			contributing.add(url);
+		}
+		for (const m of Array.from(
+			window.matchAll(
+				/\bin\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}),\s*(Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)\b/g,
+			),
+		)) {
+			const label = `${m[1].trim()}, ${STATE_ABBR[m[2].toLowerCase()]}`;
+			addTo(locationAcc, label.toLowerCase(), label, 3 + bonus, url);
+			contributing.add(url);
+		}
+		// Street address publicly listed with the number.
+		const hits: { street: string; city: string; state: string; zip?: string }[] = [];
+		for (const m of Array.from(window.matchAll(ADDRESS_RE)))
+			hits.push({ street: `${m[1]} ${m[2]}`, city: m[3], state: m[4], zip: m[5] });
+		for (const m of Array.from(window.matchAll(POBOX_RE)))
+			hits.push({ street: m[1].replace(/\s+/g, " "), city: m[2], state: m[3], zip: m[4] });
+		for (const hit of hits) {
+			const norm = normalizeAddress(hit.street, hit.city, hit.state, hit.zip);
+			if (!norm) continue;
+			addTo(addrAcc, norm.key, norm.display, 4 + bonus, url);
+			contributing.add(url);
+		}
+		if (!carrier) {
+			const cm = window.match(
+				/(?:[Cc]arrier|[Pp]rovider|[Nn]etwork)\s*(?::|is)\s*([A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Z][A-Za-z0-9&.'-]*){0,3})/,
+			);
+			if (cm) {
+				carrier = cm[1]
+					.replace(/\s+(Wireless|Phone|Number|Type|Location).*$/i, (s) =>
+						s.toLowerCase().includes("wireless") && cm[1].split(" ").length > 1
+							? " Wireless"
+							: "",
+					)
+					.trim();
+				if (carrier) contributing.add(url);
+				else carrier = null;
+			}
+		}
+		if (!lineType) {
+			const lm =
+				window.match(
+					/(?:line type|phone type|type)\s*(?::|is)\s*(wireless|landline|voip|mobile|cellular)/i,
+				) ?? window.match(/\b(wireless|landline|voip)\s+(?:phone|number|line)\b/i);
+			if (lm) {
+				lineType =
+					lm[1].toLowerCase() === "voip"
+						? "VoIP"
+						: lm[1].charAt(0).toUpperCase() + lm[1].slice(1).toLowerCase();
+				contributing.add(url);
+			}
+		}
+		if (!spamReports) {
+			const sm = window.match(
+				/(\d+)\s+(?:spam|scam|robocall|telemarketer)?\s*reports?\b/i,
+			);
+			if (sm && Number(sm[1]) > 0) {
+				spamReports = `${sm[1]} spam/scam report${sm[1] === "1" ? "" : "s"}`;
+				contributing.add(url);
+			} else if (/\b(spam|scam|robocall|telemarketer)\b/i.test(window) && !isTitle) {
+				// Mentioned as spam/scam somewhere in the record, no count.
+				spamReports = "flagged in spam/scam reports";
+				contributing.add(url);
+			}
+		}
+	};
+
+	const considerText = (text: string, url: string, isTitle = false) => {
+		targetRe.lastIndex = 0;
+		const hits = Array.from(text.matchAll(targetRe));
+		if (hits.length === 0) {
+			// Snippet about the number without printing it (title had
+			// it, body names the owner): still evidence, whole text.
+			if (!isTitle && text.length <= 1200) considerWindow(text, url, isTitle);
+			return;
+		}
+		for (const hit of hits.slice(0, 6)) {
+			const idx = hit.index ?? 0;
+			considerWindow(
+				text.slice(Math.max(0, idx - 500), idx + 500),
+				url,
+				isTitle,
+			);
+		}
+	};
+
+	for (const r of ranked) {
+		considerText(r.title, r.url, true);
+		considerText(r.content, r.url);
+		const page = textByUrl.get(r.url);
+		if (page) considerText(page, r.url);
+	}
+
+	const sortAcc = (map: Map<string, Acc>) =>
+		Array.from(map.values()).sort(
+			(a, b) => total(b) - total(a) || b.byDomain.size - a.byDomain.size,
+		);
+	const topOwners = sortAcc(ownerAcc).slice(0, 4);
+	const topLocations = sortAcc(locationAcc).slice(0, 3);
+	const topAddresses = sortAcc(addrAcc).slice(0, 3);
+
+	const sourceRaw = (
+		contributing.size
+			? ranked.filter((r) => contributing.has(r.url))
+			: ranked.filter((r) => hasTarget(`${r.title} ${r.content}`))
+	).slice(0, 10);
+	const sources: PeopleSource[] = sourceRaw.map((r) => ({
+		title: r.title,
+		url: r.url,
+		description: r.content,
+	}));
+	const indexByUrl = new Map(sources.map((s, i) => [s.url, i]));
+	const indexes = (a: Acc) =>
+		Array.from(a.urls)
+			.map((u) => indexByUrl.get(u))
+			.filter((i): i is number => i !== undefined);
+
+	return {
+		...base,
+		owners: topOwners.map((a) => ({
+			name: a.label,
+			score: total(a),
+			sourceIndexes: indexes(a),
+		})),
+		locations: topLocations.map((a) => ({
+			label: a.label,
+			score: total(a),
+			sourceIndexes: indexes(a),
+		})),
+		addresses: topAddresses.map((a) => ({
+			address: a.label,
+			score: total(a),
+			sourceIndexes: indexes(a),
+		})),
+		carrier,
+		lineType,
+		spamReports,
+		sources,
+	};
+}
+
+/** Deterministic reverse-lookup answer: Owner / Location /
+ * Address sections, everything covered, explicit not-listed per
+ * section — never a deflection. Citations [n] only with 2+
+ * visible sources (house rule). */
+export function reversePhoneAnswer(result: ReversePhoneResult): string {
+	const cite = (indexes: number[]) =>
+		result.sources.length >= 2 && indexes.length
+			? " " + indexes.map((i) => `[${i + 1}]`).join("")
+			: "";
+	const checked = result.checked.join(", ");
+	if (result.searchFailed)
+		return `I couldn't reach the public directory sources to look up **${result.formatted}** just now. Try again in a moment and I'll dig through ${checked} and general web records for who it's listed to.`;
+
+	const sections: string[] = [];
+	if (result.owners.length === 0) {
+		sections.push(
+			`**Owner:** No publicly listed owner for **${result.formatted}** turned up. ` +
+				`I checked ${checked} and general web records for that exact number.`,
+		);
+	} else {
+		const [best, ...rest] = result.owners;
+		const corroboration =
+			best.sourceIndexes.length >= 2
+				? `publicly listed to that name across ${best.sourceIndexes.length} directories`
+				: `publicly listed to that name in directory records`;
+		let text = `**Owner:** **${best.name}** — ${result.formatted} is ${corroboration}.${cite(best.sourceIndexes)}`;
+		if (rest.length) {
+			text += `\n\nOther names in public records for this number (listings can be outdated or reassigned):`;
+			for (const o of rest) text += `\n- ${o.name}${cite(o.sourceIndexes)}`;
+		}
+		sections.push(text);
+	}
+
+	if (result.locations.length) {
+		const [best, ...rest] = result.locations;
+		let text = `**Location:** **${best.label}**${cite(best.sourceIndexes)}`;
+		if (rest.length)
+			text += ` (also listed: ${rest.map((l) => l.label).join("; ")})`;
+		sections.push(text);
+	} else {
+		sections.push(
+			`**Location:** No publicly listed location for ${result.formatted} in the directories checked.`,
+		);
+	}
+
+	if (result.addresses.length) {
+		const [best, ...rest] = result.addresses;
+		let text = `**Address:** **${best.address}**${cite(best.sourceIndexes)}`;
+		if (rest.length) {
+			text += `\n\nOther addresses in public records for this number:`;
+			for (const a of rest) text += `\n- ${a.address}${cite(a.sourceIndexes)}`;
+		}
+		sections.push(text);
+	} else {
+		sections.push(
+			`**Address:** No publicly listed street address for ${result.formatted} in the directories checked (${checked}).`,
+		);
+	}
+
+	const lineBits = [
+		result.lineType ? `${result.lineType} line` : null,
+		result.carrier ? `carrier listed as ${result.carrier}` : null,
+		result.spamReports,
+	].filter(Boolean);
+	if (lineBits.length) sections.push(`**Line:** ${lineBits.join("; ")}.`);
+
+	if (result.owners.length === 0)
+		sections.push(
+			`Numbers that aren't in public directories are usually unlisted cell/VoIP lines or recently reassigned. If it called or texted you, tell me what it said and I can help judge whether it's spam.`,
+		);
+	return sections.join("\n\n");
 }

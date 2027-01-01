@@ -65,3 +65,46 @@ for (const [q, expected] of cases) {
 	} else console.log("ok", q, "->", got);
 }
 if (failed) process.exit(1);
+
+// Reverse phone lookup (2026-12-31): bare/formatted/explicit
+// numbers and the whose-number follow-up route; other numbers and
+// other questions don't.
+import { parseReversePhoneQuery } from "./people-intent";
+
+const reverseCases: [string, string[], unknown][] = [
+	["7655134749", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	["765-513-4749", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	["(765) 513-4749", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	["+1 765 513 4749", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	["who is 765-513-4749", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	["Who's number is 7655134749?", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	["reverse lookup 765-513-4749", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	["who called me from 765-513-4749", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	["is 765-513-4749 spam", [], { digits: "7655134749", formatted: "(765) 513-4749", followUp: false }],
+	// Justin's exact follow-up after searching the bare number.
+	["Who's phone number is it", ["7655134749", "Who's phone number is it"], { digits: "7655134749", formatted: "(765) 513-4749", followUp: true }],
+	["whose number is this?", ["765-513-4749"], { digits: "7655134749", formatted: "(765) 513-4749", followUp: true }],
+	["who called me", ["7655134749"], { digits: "7655134749", formatted: "(765) 513-4749", followUp: true }],
+	// No number in context: no route.
+	["Who's phone number is it", [], null],
+	["Who's phone number is it", ["Bridget Marshall Kokomo Indiana"], null],
+	// Not lookups.
+	["order number 7655134749", [], null],
+	["tracking 7655134749", [], null],
+	["call 765-513-4749 at 5", [], null],
+	["weather in Kokomo", [], null],
+	["Bridget Marshall Kokomo Indiana", [], null],
+	["12345", [], null],
+	["76551347499", [], null],
+];
+
+let reverseFailed = 0;
+for (const [q, prior, expected] of reverseCases) {
+	const got = parseReversePhoneQuery(q, prior);
+	const ok = JSON.stringify(got) === JSON.stringify(expected);
+	if (!ok) {
+		reverseFailed++;
+		console.error("FAIL reverse", q, "got", got, "expected", expected);
+	} else console.log("ok reverse", q, "->", got);
+}
+if (reverseFailed) process.exit(1);

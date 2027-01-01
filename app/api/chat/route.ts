@@ -25,8 +25,17 @@ import { getAirQuality, getAirQualityByCoords } from "@/lib/air-quality";
 import { isShoppingQuery } from "@/lib/shopping-intent";
 import { getShopping } from "@/lib/shopping";
 import { extractStore } from "@/lib/store";
-import { parsePeopleQuery } from "@/lib/people-intent";
-import { lookupPerson, peopleAnswer } from "@/lib/people";
+import {
+	parsePeopleQuery,
+	parseReversePhoneQuery,
+} from "@/lib/people-intent";
+import {
+	lookupPerson,
+	peopleAnswer,
+	lookupPhoneNumber,
+	reversePhoneAnswer,
+	type PeopleSource,
+} from "@/lib/people";
 import { isApiUrl } from "@/lib/api-source";
 
 
@@ -232,75 +241,130 @@ export const POST = async (request: Request): Promise<Response> => {
 		// Air-quality fetch failed — fall through to the normal search.
 	}
 
+	// Deterministic directory-lookup answer (people + reverse
+	// phone): sources ride along in the usual shape so citations
+	// and the Sources list work unchanged. `sourcesQuery` is the
+	// query the client is showing results for — on a follow-up
+	// that's the original search, so the client swaps these
+	// sources in instead of resolving citations against the old
+	// search's sources.
+	const directoryAnswer = async (
+		sources: PeopleSource[],
+		answerText: string,
+		sourcesQuery: string,
+	) => {
+		await incrStat("searches");
+		const results = sources.map((s) => {
+			let hostname = "";
+			try {
+				hostname = new URL(s.url).hostname;
+			} catch {
+				// UI falls back gracefully
+			}
+			return {
+				title: s.title,
+				url: s.url,
+				description: s.description,
+				is_source_local: false,
+				is_source_both: false,
+				isApi: isApiUrl(s.url),
+				language: "en",
+				family_friendly: true,
+				type: "search",
+				subtype: "web",
+				profile: {
+					name: hostname,
+					url: s.url,
+					long_name: hostname,
+					img: "",
+				},
+				meta_url: {
+					scheme: "https",
+					netloc: hostname,
+					hostname,
+					favicon: "",
+					path: "",
+				},
+			};
+		});
+		const streamData = new StreamData();
+		streamData.append({
+			type: "sources",
+			query: sourcesQuery,
+			results: {
+				query: { original: sourcesQuery },
+				mixed: { type: "mixed", main: [], top: [], side: [] },
+				type: "search",
+				web: { type: "web", results, family_friendly: true },
+			},
+		} as unknown as JSONValue);
+		streamData.close();
+		const textStream = new ReadableStream({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode(answerText));
+				controller.close();
+			},
+		}).pipeThrough(createStreamDataTransformer());
+		return new StreamingTextResponse(textStream, {}, streamData);
+	};
+
+	// Intent router part 6 (Justin's 2026-12-31 request): reverse
+	// phone lookup. A bare number ("7655134749"), "who is
+	// 765-513-4749", and the follow-up "Who's phone number is it"
+	// after a number search deep-search public directories for
+	// who the number is listed to (lib/people.ts) — never the
+	// "I do not have access to private personal data" deflection.
+	// Unlike the other routers this DOES run on follow-ups
+	// (body.data set): the follow-up is exactly where it failed.
+	// The number for a follow-up comes from the conversation the
+	// client sends (body.messages).
+	{
+		const priorUserMessages = Array.isArray(body.messages)
+			? body.messages
+					.filter(
+						(m) => m && m.role === "user" && typeof m.content === "string",
+					)
+					.map((m) => m.content)
+			: [];
+		const reverseQuery = parseReversePhoneQuery(
+			body.input,
+			priorUserMessages,
+		);
+		if (reverseQuery) {
+			const reverse = await lookupPhoneNumber(reverseQuery).catch(
+				() => null,
+			);
+			if (reverse) {
+				const sourcesQuery = body.data
+					? (priorUserMessages[0] ?? body.input)
+					: body.input;
+				return directoryAnswer(
+					reverse.sources,
+					reversePhoneAnswer(reverse),
+					sourcesQuery,
+				);
+			}
+		}
+	}
+
 	// Intent router part 5 (Justin's 2026-12-26 request): a
 	// people/contact lookup ("what is earl royce of greentown
 	// Indianas phone number") deep-searches public people-search and
 	// directory sources itself (lib/people.ts) and answers with the
 	// publicly listed number — never a deflection to go check
 	// Whitepages/Spokeo yourself. Deterministic answer, no Gemini
-	// call. Sources ride along in the usual shape so citations and
-	// the Sources list work unchanged. Any failure falls through to
-	// normal search. Follow-ups never re-route.
+	// call. Any failure falls through to normal search.
+	// Follow-ups never re-route.
 	if (!body.data) {
 		const peopleQuery = parsePeopleQuery(body.input);
 		if (peopleQuery) {
 			const people = await lookupPerson(peopleQuery).catch(() => null);
-			if (people) {
-				await incrStat("searches");
-				const results = people.sources.map((s) => {
-					let hostname = "";
-					try {
-						hostname = new URL(s.url).hostname;
-					} catch {
-						// UI falls back gracefully
-					}
-					return {
-						title: s.title,
-						url: s.url,
-						description: s.description,
-						is_source_local: false,
-						is_source_both: false,
-						isApi: isApiUrl(s.url),
-						language: "en",
-						family_friendly: true,
-						type: "search",
-						subtype: "web",
-						profile: {
-							name: hostname,
-							url: s.url,
-							long_name: hostname,
-							img: "",
-						},
-						meta_url: {
-							scheme: "https",
-							netloc: hostname,
-							hostname,
-							favicon: "",
-							path: "",
-						},
-					};
-				});
-				const streamData = new StreamData();
-				streamData.append({
-					type: "sources",
-					query: body.input,
-					results: {
-						query: { original: body.input },
-						mixed: { type: "mixed", main: [], top: [], side: [] },
-						type: "search",
-						web: { type: "web", results, family_friendly: true },
-					},
-				} as unknown as JSONValue);
-				streamData.close();
-				const answerText = peopleAnswer(people);
-				const textStream = new ReadableStream({
-					start(controller) {
-						controller.enqueue(new TextEncoder().encode(answerText));
-						controller.close();
-					},
-				}).pipeThrough(createStreamDataTransformer());
-				return new StreamingTextResponse(textStream, {}, streamData);
-			}
+			if (people)
+				return directoryAnswer(
+					people.sources,
+					peopleAnswer(people),
+					body.input,
+				);
 		}
 	}
 

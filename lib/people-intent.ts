@@ -169,6 +169,114 @@ const parseBareNamePlace = (q: string): PeopleQuery | null => {
 const KIND_RE =
 	/\b(phone|cell|telephone|contact|address|number)\b/i;
 
+// Reverse phone lookup (Justin, 2026-12-31): a bare number
+// ("7655134749"), a formatted number, or "who's number is
+// 765-513-4749" is a lookup, not a chat question — and so is the
+// follow-up "Who's phone number is it" after searching a number.
+// Before this, bare digits were rejected by parseBareNamePlace and
+// the follow-up extracted no name and consulted no context, so
+// both fell through to generic chat and the banned "I do not have
+// access to private personal data…" deflection.
+export interface ReversePhoneQuery {
+	digits: string; // 10 digits, no country code
+	formatted: string; // (AAA) BBB-CCCC
+	followUp: boolean; // number came from conversation context
+}
+
+// A US number in any common format. Area code and exchange start
+// 2-9 (NANP); not part of a longer digit run (order/tracking IDs).
+const PHONE_IN_TEXT_RE =
+	/(?<![\d+])(?:\+?1[\s.-]?)?\(?([2-9]\d{2})\)?[\s.-]?([2-9]\d{2})[\s.-]?(\d{4})(?!\d)/g;
+
+export function extractPhoneDigits(text: string): string | null {
+	for (const m of Array.from((text ?? "").matchAll(PHONE_IN_TEXT_RE))) {
+		const digits = `${m[1]}${m[2]}${m[3]}`;
+		if (/^(\d)\1{9}$/.test(digits)) continue;
+		// 555-01xx is the fictional range; a real lookup never is.
+		if (m[2] === "555" && /^01\d\d$/.test(m[3])) continue;
+		return digits;
+	}
+	return null;
+}
+
+const formatDigits = (digits: string) =>
+	`(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+
+// Phrasings that ask whose number it is without repeating it.
+const WHOSE_FOLLOWUP_RE =
+	/^(?:who(?:'s| is| does)?\s+(?:phone\s+)?(?:number\s+)?(?:is\s+)?(?:it|this|that)\b|whose\s+(?:phone\s+)?number\s+is\s+(?:it|this|that)\b|who\s+(?:called|texted)(?:\s+me)?\b|who\s+is\s+(?:calling|texting)(?:\s+me)?\b|who\s+does\s+(?:it|this|that)(?:\s+number)?\s+belong\s+to\b|reverse\s+(?:phone\s+)?lookup\b)/i;
+
+export function parseReversePhoneQuery(
+	query: string,
+	priorUserMessages: string[] = [],
+): ReversePhoneQuery | null {
+	const q = (query ?? "").trim().replace(/\s+/g, " ");
+	if (!q) return null;
+
+	const digits = extractPhoneDigits(q);
+	if (digits) {
+		// Order/tracking/confirmation numbers are not phone lookups
+		// unless the question actually asks whose number it is.
+		const asksWhose =
+			/\b(who|whose|owner|belongs|reverse|lookup|look up|caller|called|spam|scam)\b/i.test(
+				q,
+			);
+		if (
+			/\b(order|tracking|confirmation|invoice|account|ticket|booking|reservation|zip|ssn|social security)\b/i.test(
+				q,
+			) &&
+			!asksWhose
+		)
+			return null;
+		// Weather/shopping/store phrasing with a stray number in it
+		// keeps its own router.
+		if (
+			/\b(weather|forecast|hours|open now|directions|near me|price|buy)\b/i.test(
+				q,
+			) &&
+			!asksWhose
+		)
+			return null;
+
+		const withoutNumber = q
+			.replace(PHONE_IN_TEXT_RE, " ")
+			.replace(/[?.!,:'"()+-]/g, " ")
+			.replace(/\s+/g, " ")
+			.trim();
+		// Bare number: nothing but the number itself.
+		if (!withoutNumber)
+			return { digits, formatted: formatDigits(digits), followUp: false };
+		// Explicit forms: "who is 765-513-4749", "whose number is…",
+		// "reverse lookup…", "who called from…", "is … spam".
+		if (
+			asksWhose ||
+			/\b(phone|number|cell|telephone|contact)\b/i.test(q)
+		)
+			return { digits, formatted: formatDigits(digits), followUp: false };
+		// A number mentioned inside some other question ("call
+		// 765-513-4749 at 5") is not a lookup.
+		return null;
+	}
+
+	// Follow-up with no number in it: "Who's phone number is it"
+	// after the number was the previous search. Take the most
+	// recent prior user message that contains a number.
+	if (WHOSE_FOLLOWUP_RE.test(q.replace(/[?.!]+$/g, ""))) {
+		for (let i = priorUserMessages.length - 1; i >= 0; i--) {
+			const prior = priorUserMessages[i];
+			if (!prior || prior.trim() === q) continue;
+			const priorDigits = extractPhoneDigits(prior);
+			if (priorDigits)
+				return {
+					digits: priorDigits,
+					formatted: formatDigits(priorDigits),
+					followUp: true,
+				};
+		}
+	}
+	return null;
+}
+
 export function parsePeopleQuery(query: string): PeopleQuery | null {
 	const q = (query ?? "").trim().replace(/\s+/g, " ");
 	if (!q) return null;
